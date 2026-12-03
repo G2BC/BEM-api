@@ -36,7 +36,7 @@ from app.services.species_photo_service import SpeciesPhotoService
 from app.services.species_reference_service import SpeciesReferenceService
 from app.services.species_service import SpeciesService
 from app.utils.bilingual import bilingual_response
-from app.utils.permissions import require_curator_or_admin
+from app.utils.permissions import is_curator_or_admin_request, require_curator_or_admin
 
 specie_bp = Blueprint(
     "species",
@@ -67,6 +67,14 @@ def _parse_optional_bool_query(name: str) -> bool | None:
     )
 
 
+def _resolve_is_visible() -> bool | None:
+    """Curators and admins may filter by visibility; everyone else sees only visible species."""
+    is_visible = _parse_optional_bool_query("is_visible")
+    if is_curator_or_admin_request():
+        return is_visible
+    return True
+
+
 @specie_bp.route("")
 class SpeciesCollection(MethodView):
     @specie_bp.response(200, SpeciesWithPhotosPaginationSchema)
@@ -87,7 +95,7 @@ class SpeciesCollection(MethodView):
         )
 
         try:
-            is_visible = _parse_optional_bool_query("is_visible")
+            is_visible = _resolve_is_visible()
             return SpeciesService.search(
                 search=search,
                 country=country,
@@ -189,7 +197,7 @@ class UpdateSpecies(MethodView):
     @specie_bp.alt_response(404, description="Espécie não encontrada")
     def get(self, species_id: int):
         try:
-            is_visible = _parse_optional_bool_query("is_visible")
+            is_visible = _resolve_is_visible()
             return SpeciesService.get(str(species_id), is_visible=is_visible)
         except AppError as exc:
             return bilingual_response(exc.status, exc.pt, exc.en)
@@ -243,7 +251,7 @@ class GetSpecies(MethodView):
     @specie_bp.alt_response(404, description="Espécie não encontrada")
     def get(self, species: str):
         try:
-            is_visible = _parse_optional_bool_query("is_visible")
+            is_visible = _resolve_is_visible()
             return SpeciesService.get(species, is_visible=is_visible)
         except AppError as exc:
             return bilingual_response(exc.status, exc.pt, exc.en)
