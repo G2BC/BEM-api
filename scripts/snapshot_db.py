@@ -50,7 +50,6 @@ def _get_minio_client() -> Minio:
             break
 
     _log(f"MinIO endpoint: {repr(endpoint)}")
-    _log(f"MinIO access_key: {repr(access_key)}")
 
     return Minio(endpoint, access_key=access_key, secret_key=secret_key, secure=secure)
 
