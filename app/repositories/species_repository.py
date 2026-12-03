@@ -16,6 +16,22 @@ from app.utils.object_storage import normalize_object_url
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import selectinload
 
+LIKE_ESCAPE = "\\"
+
+
+def _escape_like(value: str) -> str:
+    """Escape LIKE wildcards so user input is matched literally."""
+    return (
+        value.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2)
+        .replace("%", LIKE_ESCAPE + "%")
+        .replace("_", LIKE_ESCAPE + "_")
+    )
+
+
+def _contains_pattern(value: str) -> str:
+    """Case-insensitive "contains" pattern with LIKE wildcards escaped."""
+    return f"%{_escape_like(value)}%"
+
 
 class SpeciesRepository:
     DOMAIN_MODELS = {
@@ -103,13 +119,15 @@ class SpeciesRepository:
         if search := (search or "").strip():
             filters.append(
                 or_(
-                    Species.scientific_name.ilike(f"%{search}%"),
-                    Species.common_name.ilike(f"%{search}%"),
+                    Species.scientific_name.ilike(_contains_pattern(search), escape=LIKE_ESCAPE),
+                    Species.common_name.ilike(_contains_pattern(search), escape=LIKE_ESCAPE),
                 )
             )
 
         if country:
-            filters.append(Species.type_country.ilike(f"%{country}%"))
+            filters.append(
+                Species.type_country.ilike(_contains_pattern(country), escape=LIKE_ESCAPE)
+            )
 
         if bem:
             filters.append(Species.bem == bem)
@@ -210,7 +228,7 @@ class SpeciesRepository:
             return base.first()
 
         name = species.replace("+", " ")
-        base = base.filter(Species.scientific_name.ilike(name))
+        base = base.filter(Species.scientific_name.ilike(_escape_like(name), escape=LIKE_ESCAPE))
         results = base.all()
         if len(results) > 1:
             raise AppError(
@@ -229,7 +247,9 @@ class SpeciesRepository:
         query = Species.query.with_entities(Species.type_country).distinct()
 
         if search:
-            query = query.filter(Species.type_country.ilike(f"%{search}%"))
+            query = query.filter(
+                Species.type_country.ilike(_contains_pattern(search), escape=LIKE_ESCAPE)
+            )
 
         query = query.order_by(Species.type_country.asc())
 
@@ -253,7 +273,7 @@ class SpeciesRepository:
         )
 
         if search:
-            query = query.filter(Species.bem.ilike(f"%{search}%"))
+            query = query.filter(Species.bem.ilike(_contains_pattern(search), escape=LIKE_ESCAPE))
 
         query = query.order_by(
             case((Species.bem.ilike("BEM%"), 0), else_=1).asc(),
@@ -316,7 +336,9 @@ class SpeciesRepository:
         query = Species.query.options(selectinload(Species.photos))
 
         if search:
-            query = query.filter(Species.scientific_name.ilike(f"%{search}%"))
+            query = query.filter(
+                Species.scientific_name.ilike(_contains_pattern(search), escape=LIKE_ESCAPE)
+            )
         if exclude_species_id is not None:
             query = query.filter(Species.id != exclude_species_id)
 
@@ -360,9 +382,9 @@ class SpeciesRepository:
 
         if search:
             query = query.filter(
-                (model.label_pt.ilike(f"%{search}%"))
-                | (model.label_en.ilike(f"%{search}%"))
-                | (model.slug.ilike(f"%{search}%"))
+                (model.label_pt.ilike(_contains_pattern(search), escape=LIKE_ESCAPE))
+                | (model.label_en.ilike(_contains_pattern(search), escape=LIKE_ESCAPE))
+                | (model.slug.ilike(_contains_pattern(search), escape=LIKE_ESCAPE))
             )
 
         items = query.order_by(model.label_pt.asc()).all()
