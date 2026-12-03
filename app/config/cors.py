@@ -14,9 +14,7 @@ def init_cors(app: Flask) -> None:
         response.headers["Vary"] = "Origin"
 
         if request.method == "OPTIONS":
-            response.headers["Access-Control-Allow-Methods"] = ", ".join(
-                app.config["CORS_METHODS"]
-            )
+            response.headers["Access-Control-Allow-Methods"] = ", ".join(app.config["CORS_METHODS"])
             response.headers["Access-Control-Allow-Headers"] = ", ".join(
                 app.config["CORS_ALLOW_HEADERS"]
             )
@@ -30,9 +28,9 @@ def _allowed_origin(app: Flask) -> str | None:
     if not origin:
         return None
 
-    allowed_origins = API_CORS_ORIGINS if _is_api_cors_request() else app.config[
-        "CORS_ALLOWED_ORIGINS"
-    ]
+    allowed_origins = (
+        API_CORS_ORIGINS if _is_api_cors_request() else app.config["CORS_ALLOWED_ORIGINS"]
+    )
     if "*" in allowed_origins:
         return "*"
     if origin in allowed_origins:

@@ -110,24 +110,16 @@ class UserListQuerySchema(Schema):
             payload["is_active"] = payload.get("isactive")
         return payload
 
+
 class UserUpdateSchema(Schema):
     name = fields.String(
-        validate=validate.Length(min=2, max=100),
-        error_messages={"invalid": "Nome inválido"}
+        validate=validate.Length(min=2, max=100), error_messages={"invalid": "Nome inválido"}
     )
-    institution = fields.String(
-        allow_none=True,
-        validate=validate.Length(max=150)
-    )
-    email = fields.Email(
-        error_messages={"invalid": "Email inválido"}
-    )
-    
+    institution = fields.String(allow_none=True, validate=validate.Length(max=150))
+    email = fields.Email(error_messages={"invalid": "Email inválido"})
+
     current_password = fields.String(load_only=True)
-    new_password = fields.String(
-        load_only=True,
-        validate=validate.Length(min=8, max=128)
-    )
+    new_password = fields.String(load_only=True, validate=validate.Length(min=8, max=128))
     confirm_password = fields.String(load_only=True)
 
     @validates("new_password")
