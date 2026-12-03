@@ -43,6 +43,7 @@ class UsersList(MethodView):
         except AppError as exc:
             return bilingual_response(exc.status, exc.pt, exc.en)
 
+
 @user_bp.route("/<string:user_id>/approve")
 class ApproveUser(MethodView):
     @require_admin
