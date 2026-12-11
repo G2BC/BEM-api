@@ -4,6 +4,7 @@ from app.exceptions import AppError
 from app.models.species_change_request import SpeciesChangeRequest
 from app.repositories.species_change_request_repository import SpeciesChangeRequestRepository
 from app.repositories.user_repository import UserRepository
+from app.services.species_dashboard_service import SpeciesDashboardService
 from app.utils.pagination import build_page_response, resolve_page_params
 
 from .enrichment import SpeciesChangeRequestEnrichment
@@ -293,6 +294,8 @@ class SpeciesChangeRequestService:
             reviewed_by_user_id=reviewer.id,
             review_note=review_note,
         )
+        if approved_proposed_data:
+            SpeciesDashboardService.invalidate()
         SpeciesChangeRequestEnrichment.enrich_requests([reviewed])
         return reviewed
 

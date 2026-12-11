@@ -417,6 +417,45 @@ class SpeciesStatisticsSchema(Schema):
     brazilian_type_species = fields.Integer(dump_only=True)
 
 
+class DashboardLookupSchema(Schema):
+    slug = fields.String(dump_only=True)
+    label_pt = fields.String(dump_only=True)
+    label_en = fields.String(dump_only=True)
+
+
+class DashboardSpeciesSchema(Schema):
+    scientific_name = fields.String(dump_only=True, allow_none=True)
+    bem = fields.String(dump_only=True, allow_none=True)
+    phylum = fields.String(dump_only=True, allow_none=True)
+    class_name = fields.String(dump_only=True, allow_none=True)
+    order = fields.String(dump_only=True, allow_none=True)
+    family = fields.String(dump_only=True, allow_none=True)
+    genus = fields.String(dump_only=True, allow_none=True)
+    year = fields.Integer(dump_only=True, allow_none=True)
+    authors = fields.String(dump_only=True, allow_none=True)
+    type_country = fields.String(dump_only=True, allow_none=True)
+    brazilian_type = fields.Boolean(dump_only=True)
+    brazilian_type_synonym = fields.Boolean(dump_only=True)
+    distributions = fields.List(fields.String(), dump_only=True)
+    habitats = fields.List(fields.String(), dump_only=True)
+
+
+class DashboardTotalsSchema(Schema):
+    species = fields.Integer(dump_only=True)
+    genera = fields.Integer(dump_only=True)
+    families = fields.Integer(dump_only=True)
+    brazilian_type_species = fields.Integer(dump_only=True)
+    observations = fields.Integer(dump_only=True)
+
+
+class SpeciesDashboardStatisticsSchema(Schema):
+    generated_at = fields.String(dump_only=True)
+    totals = fields.Nested(DashboardTotalsSchema, dump_only=True)
+    species = fields.List(fields.Nested(DashboardSpeciesSchema), dump_only=True)
+    distributions = fields.List(fields.Nested(DashboardLookupSchema), dump_only=True)
+    habitats = fields.List(fields.Nested(DashboardLookupSchema), dump_only=True)
+
+
 class SpeciesOutdatedSchema(Schema):
     id = fields.Integer(dump_only=True)
     scientific_name = fields.String(dump_only=True)

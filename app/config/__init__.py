@@ -86,6 +86,10 @@ class Config:
     REDIS_DEFAULT_TTL_SECONDS = int(os.getenv("REDIS_DEFAULT_TTL_SECONDS", "300"))
     OBSERVATIONS_CACHE_PREFIX = "bem:observations"
     OBSERVATIONS_CACHE_TTL_SECONDS = int(os.getenv("OBSERVATIONS_CACHE_TTL_SECONDS", "86400"))
+    DASHBOARD_STATISTICS_CACHE_KEY = "bem:species:dashboard-statistics:v1"
+    DASHBOARD_STATISTICS_CACHE_TTL_SECONDS = int(
+        os.getenv("DASHBOARD_STATISTICS_CACHE_TTL_SECONDS", "21600")
+    )
     NCBI_EMAIL = os.getenv("NCBI_EMAIL", "").strip()
     NCBI_API_KEY = os.getenv("NCBI_API_KEY", "").strip()
     NCBI_CACHE_PREFIX = "bem:ncbi:species"

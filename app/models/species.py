@@ -11,6 +11,8 @@ class Species(db.Model):
         db.UniqueConstraint("uid", name="uq_species_uid"),
     )
 
+    POISONOUS_BEM_CATEGORIES = ("P1", "P2")
+
     id = db.Column(db.BigInteger, primary_key=True)
     uid = db.Column(db.String(36), nullable=False, default=generate_uuid)
     bem = db.Column(db.Text, nullable=True)

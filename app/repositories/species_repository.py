@@ -9,9 +9,11 @@ from app.models.observation import Observation
 from app.models.reference import Reference  # noqa: F401 – needed for selectinload
 from app.models.species import Species
 from app.models.species_characteristics import SpeciesCharacteristics
+from app.models.species_characteristics_habitat import SpeciesCharacteristicsHabitat
 from app.models.species_distribution import SpeciesDistribution
 from app.models.species_similarity import SpeciesSimilarity
 from app.models.substrate import Substrate
+from app.models.taxon import Taxon
 from app.utils.object_storage import normalize_object_url
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import selectinload
@@ -207,6 +209,94 @@ class SpeciesRepository:
             "observations": int(observations),
             "extinction_risk_species": int(species_counts.extinction_risk_species or 0),
             "brazilian_type_species": int(species_counts.brazilian_type_species or 0),
+        }
+
+    @staticmethod
+    def _dashboard_species_filter():
+        normalized_bem = func.upper(func.trim(Species.bem))
+        return (
+            Species.is_visible.is_(True),
+            or_(
+                Species.bem.is_(None),
+                normalized_bem.notin_(Species.POISONOUS_BEM_CATEGORIES),
+            ),
+        )
+
+    @classmethod
+    def dashboard_statistics(cls) -> dict:
+        species_filter = cls._dashboard_species_filter()
+
+        species_rows = (
+            db.session.query(
+                Species.id,
+                Species.scientific_name,
+                Species.bem,
+                Species.brazilian_type,
+                Species.brazilian_type_synonym,
+                Species.type_country,
+                Taxon.phylum,
+                Taxon.class_name,
+                Taxon.order,
+                Taxon.family,
+                Taxon.genus,
+                Taxon.years_of_effective_publication,
+                Taxon.authors,
+            )
+            .outerjoin(Taxon, Taxon.species_id == Species.id)
+            .filter(*species_filter)
+            .order_by(Species.scientific_name.asc())
+            .all()
+        )
+
+        distribution_rows = (
+            db.session.query(SpeciesDistribution.species_id, Distribution.slug)
+            .join(Distribution, Distribution.id == SpeciesDistribution.distribution_id)
+            .join(Species, Species.id == SpeciesDistribution.species_id)
+            .filter(*species_filter)
+            .order_by(Distribution.slug.asc())
+            .all()
+        )
+
+        habitat_rows = (
+            db.session.query(SpeciesCharacteristicsHabitat.species_id, Habitat.slug)
+            .join(Habitat, Habitat.id == SpeciesCharacteristicsHabitat.habitat_id)
+            .join(Species, Species.id == SpeciesCharacteristicsHabitat.species_id)
+            .filter(*species_filter)
+            .order_by(Habitat.slug.asc())
+            .all()
+        )
+
+        distribution_slugs = {slug for _, slug in distribution_rows}
+        habitat_slugs = {slug for _, slug in habitat_rows}
+
+        distributions = (
+            Distribution.query.filter(Distribution.slug.in_(distribution_slugs))
+            .order_by(Distribution.slug.asc())
+            .all()
+            if distribution_slugs
+            else []
+        )
+        habitats = (
+            Habitat.query.filter(Habitat.slug.in_(habitat_slugs)).order_by(Habitat.slug.asc()).all()
+            if habitat_slugs
+            else []
+        )
+
+        observations = (
+            db.session.query(func.count(Observation.id))
+            .join(Species, Species.id == Observation.species_id)
+            .filter(*species_filter)
+            .scalar()
+            or 0
+        )
+
+        return {
+            "species_rows": species_rows,
+            "distribution_rows": distribution_rows,
+            "habitat_rows": habitat_rows,
+            "distributions": distributions,
+            "habitats": habitats,
+            "observations": int(observations),
         }
 
     @classmethod

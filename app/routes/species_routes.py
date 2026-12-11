@@ -19,6 +19,7 @@ from app.schemas.reference_schemas import (
 from app.schemas.species_change_request_schemas import SpeciesPhotoUploadUrlResponseSchema
 from app.schemas.species_schemas import (
     SpeciesCreateRequestSchema,
+    SpeciesDashboardStatisticsSchema,
     SpeciesDetailSchema,
     SpeciesOutdatedPaginationSchema,
     SpeciesPatchRequestSchema,
@@ -32,6 +33,7 @@ from app.schemas.species_schemas import (
 )
 from app.services.cache_service import CacheService
 from app.services.ncbi_service import NCBIService
+from app.services.species_dashboard_service import SpeciesDashboardService
 from app.services.species_photo_service import SpeciesPhotoService
 from app.services.species_reference_service import SpeciesReferenceService
 from app.services.species_service import SpeciesService
@@ -176,6 +178,20 @@ class SpeciesDistributionStatistics(MethodView):
     def get(self):
         return SpeciesService.distribution_occurrence_statistics(
             include_hidden=is_curator_or_admin_request()
+        )
+
+
+@specie_bp.route("/dashboard-statistics")
+class SpeciesDashboardStatistics(MethodView):
+    @specie_bp.response(200, SpeciesDashboardStatisticsSchema)
+    def get(self):
+        data, is_cached = SpeciesDashboardService.statistics()
+        body = json.dumps(SpeciesDashboardStatisticsSchema().dump(data), ensure_ascii=False)
+        return Response(
+            body,
+            status=200,
+            mimetype="application/json",
+            headers={"X-Cache": "HIT" if is_cached else "MISS"},
         )
 
 
