@@ -1,6 +1,14 @@
 import os
 from datetime import timedelta
 
+OCCURRENCE_POINTS_POLICIES = ("all", "hide_threatened", "round", "clusters_only")
+
+
+def _occurrence_points_policy() -> str:
+    """OCCURRENCE_POINTS_POLICY; an unknown value falls back to hide_threatened."""
+    value = os.getenv("OCCURRENCE_POINTS_POLICY", "all").strip().lower()
+    return value if value in OCCURRENCE_POINTS_POLICIES else "hide_threatened"
+
 
 class Config:
     API_TITLE = "BEM"
@@ -89,6 +97,20 @@ class Config:
     DASHBOARD_STATISTICS_CACHE_KEY = "bem:species:dashboard-statistics:v1"
     DASHBOARD_STATISTICS_CACHE_TTL_SECONDS = int(
         os.getenv("DASHBOARD_STATISTICS_CACHE_TTL_SECONDS", "21600")
+    )
+    # Public occurrence points of the distribution map (BEM-78). How points of threatened
+    # species (IUCN CR, EN or VU) are served, applied on the server:
+    #   all              every point, as stored (pending advisor confirmation)
+    #   hide_threatened  omitted from the list; their detail returns 404
+    #   round            coordinates rounded to 0.1 degree and marked approximate; the detail
+    #                    omits the record url, the photo and the coordinates
+    #   clusters_only    only counts per 1-degree cell, with no point id or exact coordinate
+    # An unknown value falls back to the most restrictive policy, hide_threatened.
+    OCCURRENCE_POINTS_POLICIES = OCCURRENCE_POINTS_POLICIES
+    OCCURRENCE_POINTS_POLICY = _occurrence_points_policy()
+    OCCURRENCE_POINTS_CACHE_PREFIX = "bem:species:occurrence-points:v1"
+    OCCURRENCE_POINTS_CACHE_TTL_SECONDS = int(
+        os.getenv("OCCURRENCE_POINTS_CACHE_TTL_SECONDS", "86400")
     )
     NCBI_EMAIL = os.getenv("NCBI_EMAIL", "").strip()
     NCBI_API_KEY = os.getenv("NCBI_API_KEY", "").strip()

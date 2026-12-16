@@ -456,6 +456,31 @@ class SpeciesDashboardStatisticsSchema(Schema):
     habitats = fields.List(fields.Nested(DashboardLookupSchema), dump_only=True)
 
 
+class SpeciesOccurrencePointsSchema(Schema):
+    """Points in columns; `species` in each row is an index into the `species` list."""
+
+    generated_at = fields.String(dump_only=True)
+    policy = fields.String(dump_only=True)
+    species = fields.List(fields.String(), dump_only=True)
+    columns = fields.List(fields.String(), dump_only=True)
+    rows = fields.List(fields.List(fields.Raw()), dump_only=True)
+    cluster_columns = fields.List(fields.String(), dump_only=True)
+    clusters = fields.List(fields.List(fields.Raw()), dump_only=True)
+
+
+class SpeciesOccurrencePointDetailSchema(Schema):
+    id = fields.Integer(dump_only=True)
+    scientific_name = fields.String(dump_only=True)
+    source = fields.String(dump_only=True)
+    quality = fields.String(dump_only=True, allow_none=True)
+    obscured = fields.Boolean(dump_only=True)
+    observed_on = fields.String(dump_only=True, allow_none=True)
+    photo_url = fields.String(dump_only=True, allow_none=True)
+    url = fields.String(dump_only=True, allow_none=True)
+    lat = fields.Float(dump_only=True, allow_none=True)
+    lon = fields.Float(dump_only=True, allow_none=True)
+
+
 class SpeciesOutdatedSchema(Schema):
     id = fields.Integer(dump_only=True)
     scientific_name = fields.String(dump_only=True)

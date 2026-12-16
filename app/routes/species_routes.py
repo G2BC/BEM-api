@@ -21,6 +21,8 @@ from app.schemas.species_schemas import (
     SpeciesCreateRequestSchema,
     SpeciesDashboardStatisticsSchema,
     SpeciesDetailSchema,
+    SpeciesOccurrencePointDetailSchema,
+    SpeciesOccurrencePointsSchema,
     SpeciesOutdatedPaginationSchema,
     SpeciesPatchRequestSchema,
     SpeciesPhotoCreateRequestSchema,
@@ -34,6 +36,7 @@ from app.schemas.species_schemas import (
 from app.services.cache_service import CacheService
 from app.services.ncbi_service import NCBIService
 from app.services.species_dashboard_service import SpeciesDashboardService
+from app.services.species_occurrence_points_service import SpeciesOccurrencePointsService
 from app.services.species_photo_service import SpeciesPhotoService
 from app.services.species_reference_service import SpeciesReferenceService
 from app.services.species_service import SpeciesService
@@ -193,6 +196,33 @@ class SpeciesDashboardStatistics(MethodView):
             mimetype="application/json",
             headers={"X-Cache": "HIT" if is_cached else "MISS"},
         )
+
+
+@specie_bp.route("/occurrence-points")
+class SpeciesOccurrencePoints(MethodView):
+    @specie_bp.response(200, SpeciesOccurrencePointsSchema)
+    def get(self):
+        """Occurrence points of visible species outside P1/P2, for the distribution map."""
+        data, is_cached = SpeciesOccurrencePointsService.points()
+        body = json.dumps(SpeciesOccurrencePointsSchema().dump(data), ensure_ascii=False)
+        return Response(
+            body,
+            status=200,
+            mimetype="application/json",
+            headers={"X-Cache": "HIT" if is_cached else "MISS"},
+        )
+
+
+@specie_bp.route("/occurrence-points/<int:observation_id>")
+class SpeciesOccurrencePointDetail(MethodView):
+    @specie_bp.response(200, SpeciesOccurrencePointDetailSchema)
+    @specie_bp.alt_response(404, description="Registro não encontrado")
+    def get(self, observation_id: int):
+        """Popup details of one occurrence point, under the same rules as the list."""
+        try:
+            return SpeciesOccurrencePointsService.detail(observation_id)
+        except AppError as exc:
+            return bilingual_response(exc.status, exc.pt, exc.en)
 
 
 @admin_specie_bp.route("/outdated")

@@ -299,6 +299,55 @@ class SpeciesRepository:
             "observations": int(observations),
         }
 
+    THREATENED_IUCN_CATEGORIES = ("CR", "EN", "VU")
+
+    @classmethod
+    def _occurrence_point_columns(cls):
+        """Observation columns plus whether the species is threatened (IUCN CR, EN or VU)."""
+        threatened = func.coalesce(
+            func.upper(func.trim(SpeciesCharacteristics.conservation_status)).in_(
+                cls.THREATENED_IUCN_CATEGORIES
+            ),
+            False,
+        ).label("threatened")
+        return (
+            Observation.id,
+            Observation.species_id,
+            Species.scientific_name,
+            Observation.latitude,
+            Observation.longitude,
+            Observation.source,
+            Observation.quality_grade,
+            Observation.location_obscured,
+            Observation.observed_on,
+            Observation.photo_url,
+            Observation.url,
+            threatened,
+        )
+
+    @classmethod
+    def _occurrence_points_query(cls):
+        """Points with coordinates of visible species outside P1/P2 (same rule as the dashboard)."""
+        return (
+            db.session.query(*cls._occurrence_point_columns())
+            .join(Species, Species.id == Observation.species_id)
+            .outerjoin(SpeciesCharacteristics, SpeciesCharacteristics.species_id == Species.id)
+            .filter(
+                *cls._dashboard_species_filter(),
+                Observation.latitude.isnot(None),
+                Observation.longitude.isnot(None),
+            )
+        )
+
+    @classmethod
+    def occurrence_points(cls) -> list:
+        return cls._occurrence_points_query().order_by(Observation.id.asc()).all()
+
+    @classmethod
+    def occurrence_point(cls, observation_id: int):
+        """One point, or None when it does not exist or its species is hidden or P1/P2."""
+        return cls._occurrence_points_query().filter(Observation.id == observation_id).first()
+
     @classmethod
     def get(cls, species: str | None = "", is_visible: bool | None = None):
         if not species:

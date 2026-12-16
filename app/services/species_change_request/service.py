@@ -5,6 +5,7 @@ from app.models.species_change_request import SpeciesChangeRequest
 from app.repositories.species_change_request_repository import SpeciesChangeRequestRepository
 from app.repositories.user_repository import UserRepository
 from app.services.species_dashboard_service import SpeciesDashboardService
+from app.services.species_occurrence_points_service import SpeciesOccurrencePointsService
 from app.utils.pagination import build_page_response, resolve_page_params
 
 from .enrichment import SpeciesChangeRequestEnrichment
@@ -296,6 +297,7 @@ class SpeciesChangeRequestService:
         )
         if approved_proposed_data:
             SpeciesDashboardService.invalidate()
+            SpeciesOccurrencePointsService.invalidate()
         SpeciesChangeRequestEnrichment.enrich_requests([reviewed])
         return reviewed
 
