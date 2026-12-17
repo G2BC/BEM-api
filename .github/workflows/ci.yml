@@ -12,7 +12,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  scan:
+  build-and-scan:
+    name: Build and Scan
     if: "${{ !startsWith(github.event.pull_request.title, 'chore(main): release') }}"
     runs-on: ubuntu-latest
     env:
