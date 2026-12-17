@@ -1,3 +1,12 @@
+## [1.11.1](https://github.com/G2BC/BEM-api/compare/v1.11.0...v1.11.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **species:** enforce visibility across related data, options, caches and statistics ([06d4b3b](https://github.com/G2BC/BEM-api/commit/06d4b3b4b32fefe45efeb4ff4d42646a3315ccca))
+* **species:** escapa curingas nas buscas ([3a13841](https://github.com/G2BC/BEM-api/commit/3a13841d4ed84cfbd1a0037f73185bacc87154c3))
+* **species:** restringe espécies ocultas a curadores ([a1801d7](https://github.com/G2BC/BEM-api/commit/a1801d71730ffa5702c98f8ddbed9e59c3952b9c))
+
 # [1.11.0](https://github.com/G2BC/BEM-api/compare/v1.10.0...v1.11.0) (2026-12-17)
 
 
