@@ -30,9 +30,6 @@ jobs:
     container: &container
       image: python:3.12-slim
       options: --network bem-ci
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-      count: ${{ steps.plan.outputs.count }}
     steps:
       - uses: actions/checkout@v4
       - &install
@@ -51,6 +48,18 @@ jobs:
           BEM_ID: ${{ inputs.bem_id }}
           BEM: ${{ inputs.bem }}
         run: .venv/bin/python "$SYNC_SCRIPT"
+      # Infisical masks some digits, so GitHub drops numeric job outputs here.
+      # Persist only the generated species plan, never the production environment.
+      - name: Save species plan
+        env:
+          PLAN: ${{ steps.plan.outputs.matrix }}
+        run: printf '%s\n' "$PLAN" > species-plan.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: species-plan
+          path: species-plan.json
+          if-no-files-found: error
+          overwrite: true
       - name: Share filtered MBList
         if: inputs.source == 'mycobank' && steps.plan.outputs.count != '0'
         uses: actions/upload-artifact@v4
@@ -60,9 +69,26 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  batch:
+  matrix:
+    name: Publish groups
     needs: plan
-    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    outputs:
+      groups: ${{ steps.publish.outputs.groups }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: species-plan
+      - id: publish
+        run: |
+          groups=$(jq -ce '.include | select(type == "array")' species-plan.json)
+          echo "groups=$groups" >> "$GITHUB_OUTPUT"
+
+  batch:
+    needs: matrix
+    if: needs.matrix.outputs.groups != '[]'
     name: ${{ matrix.label }} (${{ matrix.count }} espécies)
     runs-on: self-hosted
     environment: production
@@ -71,7 +97,8 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 1
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+      matrix:
+        include: ${{ fromJSON(needs.matrix.outputs.groups) }}
     steps:
       - uses: actions/checkout@v4
       - *install
