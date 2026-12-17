@@ -22,19 +22,13 @@ Uso — subclasse deve definir:
 """
 
 import os
-import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
+from scripts.sync_matrix import group_name, group_sort_key, select_rows, species_ids, write_matrix
 
 CHECKPOINT_TTL = 60 * 60 * 25  # 25 horas — cobre re-execução no mesmo dia
-
-
-def _group_sort_key(name):
-    m = re.match(r"^([A-Za-z]+)(\d+)$", name or "")
-    if m:
-        return (m.group(1), int(m.group(2)))
-    return (name or "", 0)
 
 
 class SyncRunner:
@@ -75,6 +69,7 @@ class SyncRunner:
             return None
         try:
             import redis
+
             client = redis.from_url(url, decode_responses=True, socket_timeout=3)
             client.ping()
             return client
@@ -136,8 +131,8 @@ class SyncRunner:
     # Processing
     # ---------------------------------------------------------------------------
 
-    def _process_group(self, group_name, species_rows, run_date, r, start_time) -> bool:
-        """Processa um grupo sequencialmente. Retorna True se o sync deve parar."""
+    def _process_group(self, group_name, species_rows, run_date, r, start_time) -> int:
+        """Processa um grupo sequencialmente. Retorna o número de falhas recuperáveis."""
         from app.extensions import db
 
         attempted = 0
@@ -151,99 +146,83 @@ class SyncRunner:
                 continue
 
             if time.time() - start_time > self.max_runtime:
-                self._log(f"  [{row.id}] Kill switch — abortando")
-                break
+                raise TimeoutError(f"Tempo máximo atingido antes da espécie {row.id}")
 
             attempted += 1
 
             try:
                 upserted, deleted, completed = self.sync_species(row, start_time)
-                db.session.remove()
-
-                if not completed:
-                    # Kill switch disparou dentro de sync_species
-                    self._log(f"  [{row.id}] Kill switch interno — encerrando")
-                    break
-
-                total_upserted += upserted
-                total_deleted += deleted
-                self._mark_done(r, run_date, row.id)
-                self._log(
-                    f"[OK] {group_name} species={row.id} "
-                    f"upsert={upserted} removidos={deleted}"
-                )
             except Exception as exc:
-                db.session.remove()
                 if self.is_fatal_error(exc):
                     self._log(f"[FATAL] {group_name} species={row.id}: {exc}")
                     self._mark_failed(r, run_date, row.id)
-                    return True
+                    raise
                 failed += 1
                 self._log(f"[ERRO] {group_name} species={row.id}: {exc}")
                 self._mark_failed(r, run_date, row.id)
+                continue
+            finally:
+                db.session.remove()
+
+            if not completed:
+                raise TimeoutError(f"Tempo máximo atingido na espécie {row.id}")
+            total_upserted += upserted
+            total_deleted += deleted
+            self._mark_done(r, run_date, row.id)
+            self._log(f"[OK] {group_name} species={row.id} upsert={upserted} removidos={deleted}")
 
         self._log(
             f"Grupo {group_name}: upsert={total_upserted} removidos={total_deleted} "
             f"falhas={failed}/{attempted}"
         )
-        return attempted > 0 and failed == attempted
+        return failed
 
     def run(self):
+        from app.extensions import db
+
+        bem_ids = species_ids()
+        mode = os.getenv("SYNC_MODE")
+        if mode == "plan":
+            with self.app.app_context():
+                rows = self.get_species_rows(db.session, bem_ids)
+                write_matrix(select_rows(rows, bem_ids))
+            return
+
+        if mode == "batch" and int(os.environ["SYNC_INDEX"]) > 0:
+            time.sleep(self.group_pause)
+
         start_time = time.time()
-        run_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-
-        raw_bem_ids = os.getenv("BEM_ID", "")
-        bem_ids = [int(v) for raw in raw_bem_ids.split(",") if (v := raw.strip()).isdigit()]
-
+        run_date = datetime.now(UTC).strftime("%Y-%m-%d")
         self._log(f"=== Sync {self.source_name} ===")
         self._log(f"limite={self.max_runtime}s | pausa_entre_grupos={self.group_pause}s")
 
         r = self._get_redis()
-
         if not self._acquire_lock(r):
             self._log("[ABORT] Outra execução já está em andamento (lock Redis ativo)")
             sys.exit(1)
 
+        failures = 0
         try:
             with self.app.app_context():
-                from app.extensions import db
+                rows = select_rows(self.get_species_rows(db.session, bem_ids), bem_ids)
+                self._log(f"Espécies: {len(rows)}")
+                groups = {}
+                for row in rows:
+                    name = os.getenv("SYNC_LABEL", "manual") if bem_ids else group_name(row)
+                    groups.setdefault(name, []).append(row)
 
-                species_rows = self.get_species_rows(db.session, bem_ids)
-                self._log(f"Espécies: {len(species_rows)}")
-
-                if bem_ids:
-                    self._log("Modo manual — sem agrupamento por bem")
-                    self._process_group("manual", species_rows, run_date, r, start_time)
-                else:
-                    groups: dict[str, list] = {}
-                    for row in species_rows:
-                        group = row.bem or "sem_grupo"
-                        groups.setdefault(group, []).append(row)
-
-                    sorted_group_names = sorted(groups.keys(), key=_group_sort_key)
-                    self._log(f"Grupos: {sorted_group_names}")
-
-                    for i, group_name in enumerate(sorted_group_names):
-                        if time.time() - start_time > self.max_runtime:
-                            self._log("[KILL SWITCH] Tempo máximo atingido")
-                            break
-
-                        group_species = groups[group_name]
-                        self._log(f"\n=== Grupo {group_name} ({len(group_species)} espécies) ===")
-
-                        should_stop = self._process_group(
-                            group_name, group_species, run_date, r, start_time
-                        )
-
-                        if should_stop:
-                            self._log(f"[STOP] Grupo {group_name} — encerrando sync")
-                            break
-
-                        if i < len(sorted_group_names) - 1:
-                            self._log(f"Pausa de {self.group_pause}s antes do próximo grupo...")
-                            time.sleep(self.group_pause)
-
+                for index, name in enumerate(sorted(groups, key=group_sort_key)):
+                    if index:
+                        time.sleep(self.group_pause)
+                    group = groups[name]
+                    self._log(f"=== Grupo {name} ({len(group)} espécies) ===")
+                    failed = self._process_group(name, group, run_date, r, start_time)
+                    failures += failed
+                    if failed and failed == len(group):
+                        break
         finally:
             self._release_lock(r)
 
         self._log(f"Tempo total: {int(time.time() - start_time)}s")
+        if failures:
+            raise RuntimeError(f"Falha ao sincronizar {failures} espécie(s)")

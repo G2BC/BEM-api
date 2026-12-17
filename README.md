@@ -121,6 +121,23 @@ Ao incluir uma variável da API, atualize `.env.example` e a seção
 | IUCN Red List      | `sync_iucn_red_list.py`        | Dia 1 de cada mês às 04:00AM  |
 | MycoBank           | `sync_mycobank.py`             | Dia 2 de cada mês às 04:00AM  |
 
+Cada workflow descobre os grupos no banco em **Plan groups**, usando a consulta
+da própria integração. Espécies sem código entram em `sem_grupo`. O BEM5 é dividido
+em lotes de até 50 espécies por ordem de ID. A matriz fixa os IDs de cada job
+para que uma reexecução processe o mesmo lote.
+
+- Em **Run workflow**, use `bem` para grupos (ex. `BEM5,P1`) ou `bem_id` para IDs
+  internos (ex. `1,2,3`). Com os dois filtros, vale a interseção. Deixe ambos
+  vazios para processar todas as espécies elegíveis.
+- Cada integração executa um job por vez. Os scripts que consultam APIs por
+  espécie aguardam 60 segundos por padrão antes dos lotes seguintes.
+  O MycoBank baixa a MBList uma vez e compartilha os registros filtrados
+  pelo artefato `mblist`.
+- Se um lote falhar, os demais continuam. Use **Re-run failed jobs** para
+  repetir apenas as falhas. Com Redis disponível, os scripts de consulta por
+  espécie pulam os IDs concluídos no mesmo dia UTC. Se a lista de espécies
+  elegíveis mudou ou o artefato expirou, inicie uma nova execução.
+
 Os syncs podem ser executados localmente com `uv run --env-file .env python scripts/<script>.py`.
 Quando quiser limitar a execução a espécies específicas, use `BEM_ID` com os IDs internos da
 tabela `species` ou `BEM` com os códigos BEM.

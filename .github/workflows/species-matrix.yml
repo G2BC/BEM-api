@@ -1,0 +1,94 @@
+name: Species matrix
+
+on:
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+      bem_id:
+        type: string
+      bem:
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  APP_ENV: production
+  PYTHONUNBUFFERED: "1"
+  UV_LINK_MODE: copy
+  SYNC_SCRIPT: scripts/sync_${{ inputs.source }}.py
+
+jobs:
+  plan:
+    name: Plan groups
+    runs-on: self-hosted
+    environment: production
+    timeout-minutes: 30
+    container: &container
+      image: python:3.12-slim
+      options: --network bem-ci
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+      - &install
+        name: Install dependencies
+        run: |
+          pip install -q --user uv
+          ~/.local/bin/uv sync --frozen --no-dev
+      - &secrets
+        uses: ./.github/actions/load-production
+        with:
+          identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
+      - name: Discover eligible species
+        id: plan
+        env:
+          SYNC_MODE: plan
+          BEM_ID: ${{ inputs.bem_id }}
+          BEM: ${{ inputs.bem }}
+        run: .venv/bin/python "$SYNC_SCRIPT"
+      - name: Share filtered MBList
+        if: inputs.source == 'mycobank' && steps.plan.outputs.count != '0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mblist
+          path: mblist.json
+          if-no-files-found: error
+          overwrite: true
+
+  batch:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    name: ${{ matrix.label }} (${{ matrix.count }} espécies)
+    runs-on: self-hosted
+    environment: production
+    container: *container
+    timeout-minutes: ${{ inputs.source == 'mycobank' && 30 || 240 }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - *install
+      - name: Download filtered MBList
+        if: inputs.source == 'mycobank'
+        uses: actions/download-artifact@v4
+        with:
+          name: mblist
+      - *secrets
+      - name: Sync batch
+        env:
+          SYNC_MODE: batch
+          SYNC_INDEX: ${{ strategy.job-index }}
+          SYNC_LABEL: ${{ matrix.label }}
+          BEM_ID: ${{ matrix.ids }}
+          BEM: ""
+          BOLD_SLEEP_BETWEEN_REQUESTS: "3"
+          BOLD_MAX_RECORDS_PER_SPECIES: "20000"
+          MO_SLEEP_AFTER_REQUEST: "12"
+        run: .venv/bin/python "$SYNC_SCRIPT"
