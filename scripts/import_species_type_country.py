@@ -4,14 +4,15 @@ arquivo BEM em XLSX (BEM-60).
 
 Regras:
 - A correspondência entre planilha e banco é feita apenas pelo MycoBankID.
+- IDs fracionários ou ausentes nas duas abas são ignorados. IDs divergentes
+  entre as abas interrompem a importação antes da gravação.
 - CountryType vazio não sobrescreve o valor existente no banco.
 - MycoBankID sem espécie no banco é ignorado e registrado no log.
 - MycoBankID duplicado na planilha: vale a primeira ocorrência; as demais são
   ignoradas e registradas no log.
-- MycoBankID que corresponde a mais de uma espécie no banco: o valor vai apenas
-  para a espécie cujo nome científico é o Taxon da linha (aba Taxonomy, alinhada
-  à aba Fungi pela ordem das linhas); as demais são ignoradas e registradas no
-  log para revisão da curadoria.
+- Se o MycoBankID identificar várias espécies no banco, o Taxon da aba Taxonomy
+  deve estar preenchido e corresponder ao nome científico de uma única espécie.
+  As demais são ignoradas e registradas para revisão da curadoria.
 - Apenas `type_country` é alterado; nenhuma espécie é criada.
 - Seguro para re-execução: só grava quando o valor muda.
 
@@ -26,6 +27,7 @@ Exemplo:
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -57,13 +59,21 @@ def _txt(value):
     return text or None
 
 
-def _i(value):
-    if value is None or pd.isna(value):
+def _mycobank_id(value) -> int | None:
+    """Aceita inteiros positivos, inclusive a representação 123.0 do Excel."""
+    match = re.fullmatch(r"0*([1-9][0-9]{0,18})(?:\.0+)?", _txt(value) or "")
+    if not match:
         return None
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return None
+    number = int(match[1])
+    return number if number <= 2**63 - 1 else None
+
+
+def _ids_aligned(left, right) -> bool:
+    # Valores vazios ou inválidos iguais serão contabilizados e ignorados no loop.
+    if _txt(left) == _txt(right):
+        return True
+    left_id = _mycobank_id(left)
+    return left_id is not None and left_id == _mycobank_id(right)
 
 
 def _species_by_mycobank_id() -> dict[int, list[Species]]:
@@ -75,8 +85,9 @@ def _species_by_mycobank_id() -> dict[int, list[Species]]:
 
 
 def _read_data() -> pd.DataFrame:
-    df = pd.read_excel(EXCEL_PATH, sheet_name=SHEET)
-    taxonomy = pd.read_excel(EXCEL_PATH, sheet_name=TAXONOMY_SHEET)
+    # Preserva o texto original para evitar arredondamento de IDs fracionários.
+    df = pd.read_excel(EXCEL_PATH, sheet_name=SHEET, dtype={ID_COLUMN: object})
+    taxonomy = pd.read_excel(EXCEL_PATH, sheet_name=TAXONOMY_SHEET, dtype={ID_COLUMN: object})
 
     for sheet_name, frame, column in (
         (SHEET, df, ID_COLUMN),
@@ -87,11 +98,9 @@ def _read_data() -> pd.DataFrame:
         if column not in frame.columns:
             raise ValueError(f"A aba {sheet_name!r} nao tem a coluna {column}")
 
-    if (
-        len(df) != len(taxonomy)
-        or (
-            df[ID_COLUMN].reset_index(drop=True) != taxonomy[ID_COLUMN].reset_index(drop=True)
-        ).any()
+    if len(df) != len(taxonomy) or any(
+        not _ids_aligned(left, right)
+        for left, right in zip(df[ID_COLUMN], taxonomy[ID_COLUMN], strict=True)
     ):
         raise ValueError(f"MycoBankID desalinhado entre as abas {SHEET!r} e {TAXONOMY_SHEET!r}")
 
@@ -117,7 +126,7 @@ def main():
             line = index + 2  # linha 1 é o cabeçalho
             processed += 1
 
-            mb_id = _i(row.get(ID_COLUMN))
+            mb_id = _mycobank_id(row.get(ID_COLUMN))
             country = _txt(row.get(COUNTRY_COLUMN))
 
             if mb_id is None:
@@ -148,7 +157,9 @@ def main():
 
             if len(matches) > 1:
                 taxon = _txt(row.get(TAXON_COLUMN))
-                targets = [s for s in matches if s.scientific_name == taxon]
+                targets = [s for s in matches if taxon and s.scientific_name == taxon]
+                if len(targets) != 1:
+                    targets = []
                 for species in matches:
                     if species in targets:
                         continue
