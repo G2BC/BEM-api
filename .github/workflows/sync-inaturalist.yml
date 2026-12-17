@@ -1,14 +1,16 @@
 name: Sync iNaturalist
 
 on:
+  schedule:
+    - cron: "0 3 * * 6"
   workflow_dispatch:
     inputs:
       bem_id:
-        description: "BEM species ID(s) separados por vírgula, ex: 1 ou 1,2,3 (deixe vazio para sincronizar todas)"
-        required: false
+        description: "IDs de espécies separados por vírgula (ex. 1,2,3)"
         type: string
-  schedule:
-    - cron: "0 3 * * 6"
+      bem:
+        description: "Grupos separados por vírgula (ex. BEM5,P1,sem_grupo)"
+        type: string
 
 permissions:
   contents: read
@@ -16,35 +18,12 @@ permissions:
 
 concurrency:
   group: sync-inaturalist
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   sync:
-    runs-on: self-hosted
-    environment: production
-    container:
-      image: python:3.12-slim
-      options: --network bem-ci
-    timeout-minutes: 240
-    env:
-      APP_ENV: production
-      PYTHONUNBUFFERED: "1"
-      UV_LINK_MODE: copy
-      BEM_ID: ${{ inputs.bem_id }}
-      INAT_MAX_RUNTIME_SECONDS: "14100"
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install dependencies
-        run: |
-          pip install -q --user uv
-          ~/.local/bin/uv sync --frozen --no-dev
-
-      - uses: ./.github/actions/load-production
-        with:
-          identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
-
-      - name: Run sync script
-        run: ~/.local/bin/uv run python scripts/sync_inaturalist.py
+    uses: ./.github/workflows/species-matrix.yml
+    with:
+      source: inaturalist
+      bem_id: ${{ inputs.bem_id || '' }}
+      bem: ${{ inputs.bem || '' }}
