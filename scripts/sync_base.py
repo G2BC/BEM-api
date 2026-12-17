@@ -22,10 +22,12 @@ Uso — subclasse deve definir:
 """
 
 import os
-import sys
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from threading import Event, Thread
 
+from redis.exceptions import RedisError
 from scripts.sync_matrix import group_name, group_sort_key, select_rows, species_ids, write_matrix
 
 CHECKPOINT_TTL = 60 * 60 * 25  # 25 horas — cobre re-execução no mesmo dia
@@ -40,7 +42,7 @@ class SyncRunner:
         self.max_runtime = int(os.getenv(f"{self.env_prefix}_MAX_RUNTIME_SECONDS", "14100"))
         self.group_pause = int(os.getenv(f"{self.env_prefix}_GROUP_PAUSE_SECONDS", "60"))
         self._lock_key = f"bem:sync:{self.source_name}:lock"
-        self._lock_ttl = self.max_runtime + 300
+        self._lock_ttl = 60
 
     # ---------------------------------------------------------------------------
     # Abstract
@@ -74,17 +76,49 @@ class SyncRunner:
             client.ping()
             return client
         except Exception as exc:
+            if os.getenv("SYNC_MODE") == "batch":
+                raise RuntimeError("Redis indisponível para proteger o lote") from exc
             self._log(f"[AVISO] Redis indisponível — checkpoint desativado: {exc}")
             return None
 
-    def _acquire_lock(self, r):
-        if not r:
-            return True
-        return bool(r.set(self._lock_key, "1", nx=True, ex=self._lock_ttl))
+    @contextmanager
+    def _sync_lock(self, r):
+        if r is None:
+            yield lambda: None
+            return
 
-    def _release_lock(self, r):
-        if r:
-            r.delete(self._lock_key)
+        # Share the owner token only with this runner's renewal thread.
+        lock = r.lock(self._lock_key, timeout=self._lock_ttl, thread_local=False, sleep=1)
+        if not lock.acquire(blocking_timeout=self._lock_ttl + 1):
+            raise RuntimeError(f"Lock Redis ocupado. TTL restante: {r.ttl(self._lock_key)}s")
+
+        stop = Event()
+        lost = Event()
+
+        def renew():
+            while not stop.wait(self._lock_ttl / 4):
+                try:
+                    lock.reacquire()
+                except RedisError:
+                    lost.set()
+                    return
+
+        def check_lock():
+            if lost.is_set() or not lock.owned():
+                raise RuntimeError("Lock Redis perdido durante a sincronização")
+
+        heartbeat = Thread(target=renew, daemon=True)
+        try:
+            heartbeat.start()
+            yield check_lock
+        finally:
+            stop.set()
+            if heartbeat.is_alive():
+                heartbeat.join()
+            # redis-py compares the token atomically before deleting the key.
+            lock.release()
+        if lost.is_set():
+            raise RuntimeError("Lock Redis perdido durante a sincronização")
 
     def _done_key(self, run_date):
         return f"bem:sync:{self.source_name}:done:{run_date}"
@@ -131,7 +165,7 @@ class SyncRunner:
     # Processing
     # ---------------------------------------------------------------------------
 
-    def _process_group(self, group_name, species_rows, run_date, r, start_time) -> int:
+    def _process_group(self, group_name, species_rows, run_date, r, start_time, check_lock) -> int:
         """Processa um grupo sequencialmente. Retorna o número de falhas recuperáveis."""
         from app.extensions import db
 
@@ -148,6 +182,7 @@ class SyncRunner:
             if time.time() - start_time > self.max_runtime:
                 raise TimeoutError(f"Tempo máximo atingido antes da espécie {row.id}")
 
+            check_lock()
             attempted += 1
 
             try:
@@ -164,6 +199,7 @@ class SyncRunner:
             finally:
                 db.session.remove()
 
+            check_lock()
             if not completed:
                 raise TimeoutError(f"Tempo máximo atingido na espécie {row.id}")
             total_upserted += upserted
@@ -197,12 +233,8 @@ class SyncRunner:
         self._log(f"limite={self.max_runtime}s | pausa_entre_grupos={self.group_pause}s")
 
         r = self._get_redis()
-        if not self._acquire_lock(r):
-            self._log("[ABORT] Outra execução já está em andamento (lock Redis ativo)")
-            sys.exit(1)
-
         failures = 0
-        try:
+        with self._sync_lock(r) as check_lock:
             with self.app.app_context():
                 rows = select_rows(self.get_species_rows(db.session, bem_ids), bem_ids)
                 self._log(f"Espécies: {len(rows)}")
@@ -216,12 +248,10 @@ class SyncRunner:
                         time.sleep(self.group_pause)
                     group = groups[name]
                     self._log(f"=== Grupo {name} ({len(group)} espécies) ===")
-                    failed = self._process_group(name, group, run_date, r, start_time)
+                    failed = self._process_group(name, group, run_date, r, start_time, check_lock)
                     failures += failed
                     if failed and failed == len(group):
                         break
-        finally:
-            self._release_lock(r)
 
         self._log(f"Tempo total: {int(time.time() - start_time)}s")
         if failures:

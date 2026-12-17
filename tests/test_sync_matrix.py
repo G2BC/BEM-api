@@ -59,8 +59,10 @@ class RunnerTests(unittest.TestCase):
         self.runner.get_species_rows = Mock(return_value=[row(1), row(2)])
         self.runner.sync_species = Mock(return_value=(1, 0, True))
         self.runner._log = Mock()
-        self.runner._get_redis = Mock(return_value=None)
-        self.runner._release_lock = Mock()
+        self.redis = Mock()
+        self.redis.sismember.return_value = False
+        self.lock = self.redis.lock.return_value
+        self.runner._get_redis = Mock(return_value=self.redis)
 
     def test_plan_uses_eligible_rows_without_sync_or_lock(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -88,7 +90,7 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.runner.run()
         self.runner.sync_species.assert_called_once()
-        self.runner._release_lock.assert_called_once()
+        self.lock.release.assert_called_once()
 
     def test_partial_failure_finishes_batch_but_fails_job(self):
         self.runner.sync_species.side_effect = [ValueError(), (1, 0, True)]
@@ -100,4 +102,36 @@ class RunnerTests(unittest.TestCase):
         self.runner.sync_species.return_value = (0, 0, False)
         with self.assertRaises(TimeoutError):
             self.runner.run()
-        self.runner._release_lock.assert_called_once()
+        self.lock.release.assert_called_once()
+
+    def test_busy_lock_does_not_run_or_release_another_owner(self):
+        self.lock.acquire.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "TTL restante"):
+            self.runner.run()
+        self.runner.sync_species.assert_not_called()
+        self.lock.release.assert_not_called()
+
+    def test_lost_lock_stops_before_checkpoint_or_next_species(self):
+        self.lock.owned.side_effect = [True, False]
+        with self.assertRaisesRegex(RuntimeError, "Lock Redis perdido"):
+            self.runner.run()
+        self.runner.sync_species.assert_called_once()
+        self.redis.sadd.assert_not_called()
+
+    def test_renewal_failure_stops_batch(self):
+        from threading import Event
+
+        from redis.exceptions import RedisError
+
+        attempted = Event()
+
+        def fail():
+            attempted.set()
+            raise RedisError()
+
+        self.lock.reacquire.side_effect = fail
+        self.runner._lock_ttl = 0.04
+        with self.assertRaisesRegex(RuntimeError, "Lock Redis perdido"):
+            with self.runner._sync_lock(self.redis):
+                self.assertTrue(attempted.wait(2))
+        self.lock.release.assert_called_once()
