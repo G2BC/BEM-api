@@ -1,5 +1,5 @@
 import json
-from typing import Any, Optional
+from typing import Any
 
 from flask import current_app
 
@@ -11,7 +11,7 @@ except Exception:  # pragma: no cover
 
 class CacheService:
     _client = None
-    _client_url: Optional[str] = None
+    _client_url: str | None = None
 
     @classmethod
     def _is_enabled(cls) -> bool:
@@ -47,7 +47,7 @@ class CacheService:
             return None
 
     @classmethod
-    def get(cls, key: str) -> Optional[str]:
+    def get(cls, key: str) -> str | None:
         client = cls._client_or_none()
         if not client:
             return None
@@ -57,7 +57,7 @@ class CacheService:
             return None
 
     @classmethod
-    def set(cls, key: str, value: str, ttl_seconds: Optional[int] = None) -> bool:
+    def set(cls, key: str, value: str, ttl_seconds: int | None = None) -> bool:
         client = cls._client_or_none()
         if not client:
             return False
@@ -80,7 +80,7 @@ class CacheService:
             return False
 
     @classmethod
-    def get_json(cls, key: str) -> Optional[Any]:
+    def get_json(cls, key: str) -> Any | None:
         raw_value = cls.get(key)
         if not raw_value:
             return None
@@ -90,7 +90,7 @@ class CacheService:
             return None
 
     @classmethod
-    def set_json(cls, key: str, value: Any, ttl_seconds: Optional[int] = None) -> bool:
+    def set_json(cls, key: str, value: Any, ttl_seconds: int | None = None) -> bool:
         try:
             serialized = json.dumps(value, ensure_ascii=False)
         except Exception:
