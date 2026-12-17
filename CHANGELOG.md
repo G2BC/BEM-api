@@ -1,3 +1,10 @@
+# [1.11.0](https://github.com/G2BC/BEM-api/compare/v1.10.0...v1.11.0) (2026-12-17)
+
+
+### Features
+
+* plan species sync jobs by group and split BEM5 into stable batches ([bb0624d](https://github.com/G2BC/BEM-api/commit/bb0624d1971c4ce06e156d737508598ff9b235f0))
+
 # [1.10.0](https://github.com/G2BC/BEM-api/compare/v1.9.2...v1.10.0) (2026-12-17)
 
 
