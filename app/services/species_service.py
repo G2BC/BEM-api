@@ -73,28 +73,30 @@ class SpeciesService:
         return build_page_response(result, page, per_page)
 
     @staticmethod
-    def country_select(search: str | None = ""):
-        return SpeciesRepository.country_select(search)
+    def country_select(search: str | None = "", *, include_hidden: bool = False):
+        return SpeciesRepository.country_select(search, include_hidden=include_hidden)
 
     @staticmethod
-    def bem_select(search: str | None = ""):
-        return SpeciesRepository.bem_select(search)
+    def bem_select(search: str | None = "", *, include_hidden: bool = False):
+        return SpeciesRepository.bem_select(search, include_hidden=include_hidden)
 
     def distributions_select():
         return SpeciesRepository.distributions_select()
 
     @staticmethod
-    def statistics() -> dict[str, int]:
-        return SpeciesRepository.statistics()
+    def statistics(*, include_hidden: bool = False) -> dict[str, int]:
+        return SpeciesRepository.statistics(include_hidden=include_hidden)
 
     @staticmethod
-    def distribution_occurrence_statistics() -> dict[str, dict]:
-        return SpeciesRepository.distribution_occurrence_statistics()
+    def distribution_occurrence_statistics(*, include_hidden: bool = False) -> dict[str, dict]:
+        return SpeciesRepository.distribution_occurrence_statistics(include_hidden=include_hidden)
 
     @staticmethod
     def species_select(
         search: str | None = "",
         exclude_species_id: int | None = None,
+        *,
+        include_hidden: bool = False,
     ):
         if exclude_species_id is not None and exclude_species_id < 1:
             raise AppError(
@@ -102,7 +104,9 @@ class SpeciesService:
                 en="`exclude_species_id` must be an integer >= 1",
             )
 
-        return SpeciesRepository.species_select(search, exclude_species_id)
+        return SpeciesRepository.species_select(
+            search, exclude_species_id, include_hidden=include_hidden
+        )
 
     @staticmethod
     def domain_select(domain: str, search: str | None = ""):

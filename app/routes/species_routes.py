@@ -36,7 +36,7 @@ from app.services.species_photo_service import SpeciesPhotoService
 from app.services.species_reference_service import SpeciesReferenceService
 from app.services.species_service import SpeciesService
 from app.utils.bilingual import bilingual_response
-from app.utils.permissions import require_curator_or_admin
+from app.utils.permissions import is_curator_or_admin_request, require_curator_or_admin
 
 specie_bp = Blueprint(
     "species",
@@ -67,6 +67,14 @@ def _parse_optional_bool_query(name: str) -> bool | None:
     )
 
 
+def _resolve_is_visible() -> bool | None:
+    """Curators and admins may filter by visibility; everyone else sees only visible species."""
+    is_visible = _parse_optional_bool_query("is_visible")
+    if is_curator_or_admin_request():
+        return is_visible
+    return True
+
+
 @specie_bp.route("")
 class SpeciesCollection(MethodView):
     @specie_bp.response(200, SpeciesWithPhotosPaginationSchema)
@@ -87,7 +95,7 @@ class SpeciesCollection(MethodView):
         )
 
         try:
-            is_visible = _parse_optional_bool_query("is_visible")
+            is_visible = _resolve_is_visible()
             return SpeciesService.search(
                 search=search,
                 country=country,
@@ -107,7 +115,7 @@ class SpeciesCountrySelect(MethodView):
     @specie_bp.response(200, SelectSchema(many=True))
     def get(self):
         search = request.args.get("search", type=str)
-        return SpeciesService.country_select(search)
+        return SpeciesService.country_select(search, include_hidden=is_curator_or_admin_request())
 
 
 @specie_bp.route("/options/bem")
@@ -115,7 +123,7 @@ class SpeciesBemSelect(MethodView):
     @specie_bp.response(200, SelectSchema(many=True))
     def get(self):
         search = request.args.get("search", type=str)
-        return SpeciesService.bem_select(search)
+        return SpeciesService.bem_select(search, include_hidden=is_curator_or_admin_request())
 
 
 @specie_bp.route("/options/species")
@@ -127,7 +135,9 @@ class SpeciesSelect(MethodView):
         exclude_species_id = request.args.get("exclude_species_id", type=int)
 
         try:
-            return SpeciesService.species_select(search, exclude_species_id)
+            return SpeciesService.species_select(
+                search, exclude_species_id, include_hidden=is_curator_or_admin_request()
+            )
         except AppError as exc:
             return bilingual_response(exc.status, exc.pt, exc.en)
 
@@ -157,14 +167,16 @@ class SpeciesDistributionsSelect(MethodView):
 class SpeciesStatistics(MethodView):
     @specie_bp.response(200, SpeciesStatisticsSchema)
     def get(self):
-        return SpeciesService.statistics()
+        return SpeciesService.statistics(include_hidden=is_curator_or_admin_request())
 
 
 @specie_bp.route("/distribution-statistics")
 class SpeciesDistributionStatistics(MethodView):
     @specie_bp.response(200)
     def get(self):
-        return SpeciesService.distribution_occurrence_statistics()
+        return SpeciesService.distribution_occurrence_statistics(
+            include_hidden=is_curator_or_admin_request()
+        )
 
 
 @admin_specie_bp.route("/outdated")
@@ -189,7 +201,7 @@ class UpdateSpecies(MethodView):
     @specie_bp.alt_response(404, description="Espécie não encontrada")
     def get(self, species_id: int):
         try:
-            is_visible = _parse_optional_bool_query("is_visible")
+            is_visible = _resolve_is_visible()
             return SpeciesService.get(str(species_id), is_visible=is_visible)
         except AppError as exc:
             return bilingual_response(exc.status, exc.pt, exc.en)
@@ -243,7 +255,7 @@ class GetSpecies(MethodView):
     @specie_bp.alt_response(404, description="Espécie não encontrada")
     def get(self, species: str):
         try:
-            is_visible = _parse_optional_bool_query("is_visible")
+            is_visible = _resolve_is_visible()
             return SpeciesService.get(species, is_visible=is_visible)
         except AppError as exc:
             return bilingual_response(exc.status, exc.pt, exc.en)
@@ -383,7 +395,9 @@ class GetNCBISpeciesData(MethodView):
     def get(self, species: str | None = None, species_id: int | None = None):
         try:
             species_key = str(species_id) if species_id is not None else species
-            data, is_cached = NCBIService.get_data(species_key, include_cache_meta=True)
+            data, is_cached = NCBIService.get_data(
+                species_key, include_cache_meta=True, include_hidden=is_curator_or_admin_request()
+            )
             return Response(
                 json.dumps(data, ensure_ascii=False, sort_keys=False),
                 status=200,
@@ -403,6 +417,11 @@ class SpeciesObservations(MethodView):
     def get(self, species_id: int):
         source = (request.args.get("source", type=str) or "").strip()
 
+        # A cached response can outlive a change in species visibility.
+        species = db.session.get(Species, species_id)
+        if species is None or (not species.is_visible and not is_curator_or_admin_request()):
+            return bilingual_response(404, "Espécie não encontrada.", "Species not found.")
+
         cache_prefix = current_app.config.get("OBSERVATIONS_CACHE_PREFIX", "observations")
         cache_ttl = int(current_app.config.get("OBSERVATIONS_CACHE_TTL_SECONDS", 3600))
         cache_key = f"{cache_prefix}:{species_id}:{source or 'all'}"
@@ -412,9 +431,6 @@ class SpeciesObservations(MethodView):
             return Response(
                 cached, status=200, mimetype="application/json", headers={"X-Cache": "HIT"}
             )
-
-        if not db.session.get(Species, species_id):
-            return bilingual_response(404, "Espécie não encontrada.", "Species not found.")
 
         query = Observation.query.filter_by(species_id=species_id)
         if source:

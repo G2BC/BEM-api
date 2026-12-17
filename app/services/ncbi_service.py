@@ -13,8 +13,14 @@ from flask import current_app
 class NCBIService:
     @staticmethod
     def get_data(
-        species: str | None = "", include_cache_meta: bool = False
+        species: str | None = "", include_cache_meta: bool = False, *, include_hidden: bool = False
     ) -> dict[str, Any] | tuple[dict[str, Any], bool]:
+        species = (species or "").strip()
+        if not species:
+            raise AppError(pt="Espécie inválida.", en="Invalid species.")
+
+        taxid = SpeciesRepository.get_ncbi_taxon_id(species, include_hidden=include_hidden)
+
         ncbi_email = current_app.config.get("NCBI_EMAIL", "").strip()
         ncbi_api_key = current_app.config.get("NCBI_API_KEY", "").strip()
 
@@ -23,11 +29,6 @@ class NCBIService:
                 return {}, False
             return {}
 
-        species = (species or "").strip()
-        if not species:
-            raise AppError(pt="Espécie inválida.", en="Invalid species.")
-
-        taxid = SpeciesRepository.get_ncbi_taxon_id(species)
         if not taxid:
             raise AppError(
                 pt="Espécie sem NCBI taxonomy ID cadastrado.",
