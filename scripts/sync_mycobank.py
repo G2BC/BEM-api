@@ -1,9 +1,10 @@
+import json
 import math
 import os
 import re
-import shutil
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 import pandas as pd
@@ -17,6 +18,7 @@ from app import create_app  # noqa: E402
 from app.extensions import db  # noqa: E402
 from app.models.species import Species  # noqa: E402
 from app.models.taxon import Taxon  # noqa: E402
+from scripts.sync_matrix import select_rows, species_ids, write_matrix  # noqa: E402
 
 MBLIST_URL = "https://www.MycoBank.org/images/MBList.zip"
 MBLIST_SHEET = "Sheet1"
@@ -299,19 +301,10 @@ def scientific_name_exists_for_other_species(species_id: int, scientific_name: s
     )
 
 
-def parse_csv_values(value: str | None) -> list[str]:
-    return [part for raw in (value or "").split(",") if (part := raw.strip())]
-
-
 def main():
-    bem_ids = [v for raw in (os.environ.get("BEM_ID") or "").split(",") if (v := _i(raw.strip()))]
-    bem_codes = parse_csv_values(os.environ.get("BEM"))
-
+    bem_ids = species_ids()
+    mode = os.getenv("SYNC_MODE")
     _log("=== Sync MycoBank: inicio ===")
-    if bem_ids:
-        _log(f"Modo individual: BEM_IDs={bem_ids}")
-    if bem_codes:
-        _log(f"Modo individual: BEMs={bem_codes}")
     _log("Carregando chaves do banco")
     with app.app_context():
         query = db.session.query(
@@ -324,23 +317,30 @@ def main():
 
         if bem_ids:
             query = query.filter(Species.id.in_(bem_ids))
-        if bem_codes:
-            query = query.filter(Species.bem.in_(bem_codes))
+        species_rows = select_rows(query.all(), bem_ids)
 
-        species_rows = query.all()
+    if mode == "plan":
+        write_matrix(species_rows)
+    if not species_rows:
+        return
 
     mb_ids = {
-        _i(r.mycobank_index_fungorum_id)
-        for r in species_rows
-        if _i(r.mycobank_index_fungorum_id)
+        _i(r.mycobank_index_fungorum_id) for r in species_rows if _i(r.mycobank_index_fungorum_id)
     }
     _log(f"Especies com MycoBank ID no banco: {len(species_rows)}", "OK")
     _log(f"MycoBank IDs unicos no banco: {len(mb_ids)}", "OK")
 
-    _log("=== Coleta do MBList ===")
-    _log("Baixando e lendo MBList")
-    df, xlsx_path = download_and_read_mblist_filtered(mb_ids=mb_ids, pasta_base="/tmp/mycobank")
-    _log(f"XLSX utilizado: {xlsx_path}", "OK")
+    snapshot = Path("mblist.json")
+    if mode == "batch":
+        records = json.loads(snapshot.read_text(encoding="utf-8"))
+        records = [row for row in records if _i(row["mb_id"]) in mb_ids]
+    else:
+        with TemporaryDirectory() as directory:
+            df, _ = download_and_read_mblist_filtered(mb_ids=mb_ids, pasta_base=directory)
+            if mode == "plan":
+                df.to_json(snapshot, orient="records", force_ascii=False)
+                return
+            records = df.to_dict(orient="records")
 
     inserted = 0
     updated = 0
@@ -360,9 +360,9 @@ def main():
         if duplicated_mb_ids:
             _log(f"MycoBank IDs duplicados no banco: {len(duplicated_mb_ids)}", "WARN")
 
-        total_rows = len(df)
+        total_rows = len(records)
 
-        for idx, row in enumerate(df.to_dict(orient="records"), start=1):
+        for idx, row in enumerate(records, start=1):
             mb_id = _i(row.get("mb_id"))
             current_mb_id = _i(row.get("current_mb_id"))
 
@@ -459,9 +459,8 @@ def main():
                     taxon.years_of_effective_publication = val
                     row_changed = True
 
-                is_outdated = (
-                    current_mb_id is not None
-                    and current_mb_id != _i(srow.mycobank_index_fungorum_id)
+                is_outdated = current_mb_id is not None and current_mb_id != _i(
+                    srow.mycobank_index_fungorum_id
                 )
 
                 if is_outdated != srow.is_outdated_mycobank:
@@ -485,10 +484,6 @@ def main():
 
         db.session.commit()
     _log("Sincronizacao finalizada", "OK")
-
-    base_dir = Path("/tmp/mycobank")
-    shutil.rmtree(base_dir, ignore_errors=True)
-    _log("Arquivos temporarios removidos", "OK")
 
 
 if __name__ == "__main__":

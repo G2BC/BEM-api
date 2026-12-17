@@ -50,7 +50,6 @@ def _get_minio_client() -> Minio:
             break
 
     _log(f"MinIO endpoint: {repr(endpoint)}")
-    _log(f"MinIO access_key: {repr(access_key)}")
 
     return Minio(endpoint, access_key=access_key, secret_key=secret_key, secure=secure)
 
@@ -88,12 +87,13 @@ def _query_species() -> list:
             selectinload(Species.distributions),
             selectinload(Species.similar_species_links),
         )
+        .filter(Species.is_visible.is_(True))
         .order_by(Species.id)
         .all()
     )
 
 
-def _build_row_pt(s) -> dict:
+def _build_row_pt(s, similar_ids: list[str]) -> dict:
     t = s.taxonomy
     c = s.characteristics
     return {
@@ -143,14 +143,12 @@ def _build_row_pt(s) -> dict:
             "Regiões biogeográficas de ocorrência": [
                 f"({d.slug}) {d.label_pt}" for d in s.distributions
             ],
-            "Espécies similares (BEM_ID)": [
-                _id(link.similar_species_id) for link in s.similar_species_links
-            ],
+            "Espécies similares (BEM_ID)": similar_ids,
         },
     }
 
 
-def _build_row_en(s) -> dict:
+def _build_row_en(s, similar_ids: list[str]) -> dict:
     t = s.taxonomy
     c = s.characteristics
     return {
@@ -200,18 +198,24 @@ def _build_row_en(s) -> dict:
             "Biogeographic regions of occurrence": [
                 f"({d.slug}) {d.label_en}" for d in s.distributions
             ],
-            "Similar species (BEM_ID)": [
-                _id(link.similar_species_id) for link in s.similar_species_links
-            ],
+            "Similar species (BEM_ID)": similar_ids,
         },
     }
 
 
 def collect_data() -> tuple[list[dict], list[dict]]:
-    """Executa uma única query e retorna os dados em PT e EN."""
+    """Exporta apenas espécies visíveis e vínculos entre registros do snapshot."""
     species_list = _query_species()
-    data_pt = [_build_row_pt(s) for s in species_list]
-    data_en = [_build_row_en(s) for s in species_list]
+    visible_ids = {species.id for species in species_list}
+    data_pt, data_en = [], []
+    for species in species_list:
+        similar_ids = [
+            str(link.similar_species_id)
+            for link in species.similar_species_links
+            if link.similar_species_id in visible_ids
+        ]
+        data_pt.append(_build_row_pt(species, similar_ids))
+        data_en.append(_build_row_en(species, similar_ids))
     return data_pt, data_en
 
 

@@ -1,3 +1,38 @@
+## [1.11.1](https://github.com/G2BC/BEM-api/compare/v1.11.0...v1.11.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **species:** enforce visibility across related data, options, caches and statistics ([06d4b3b](https://github.com/G2BC/BEM-api/commit/06d4b3b4b32fefe45efeb4ff4d42646a3315ccca))
+* **species:** escapa curingas nas buscas ([3a13841](https://github.com/G2BC/BEM-api/commit/3a13841d4ed84cfbd1a0037f73185bacc87154c3))
+* **species:** restringe espécies ocultas a curadores ([a1801d7](https://github.com/G2BC/BEM-api/commit/a1801d71730ffa5702c98f8ddbed9e59c3952b9c))
+
+# [1.11.0](https://github.com/G2BC/BEM-api/compare/v1.10.0...v1.11.0) (2026-12-17)
+
+
+### Features
+
+* plan species sync jobs by group and split BEM5 into stable batches ([bb0624d](https://github.com/G2BC/BEM-api/commit/bb0624d1971c4ce06e156d737508598ff9b235f0))
+
+# [1.10.0](https://github.com/G2BC/BEM-api/compare/v1.9.2...v1.10.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* update six Python dependencies flagged by Trivy ([18e8db1](https://github.com/G2BC/BEM-api/commit/18e8db1493daa600e2efcc3ebf5a3ba7d3e69201))
+
+
+### Features
+
+* replace dotenv Vault with Infisical and refresh production via Make ([6063541](https://github.com/G2BC/BEM-api/commit/606354190028bcddae47652afa9a3fdb90f9f0d3))
+
+## [1.9.2](https://github.com/G2BC/BEM-api/compare/v1.9.1...v1.9.2) (2026-11-10)
+
+
+### Bug Fixes
+
+* ppgrade Node.js version from 20 to 22 ([e57824c](https://github.com/G2BC/BEM-api/commit/e57824c01178c5535fd61db71936ff46ed777be6))
+
 ## [1.9.1](https://github.com/G2BC/BEM-api/compare/v1.9.0...v1.9.1) (2026-06-08)
 
 
