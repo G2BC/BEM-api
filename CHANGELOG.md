@@ -1,3 +1,10 @@
+# [1.12.0](https://github.com/G2BC/BEM-api/compare/v1.11.1...v1.12.0) (2026-12-17)
+
+
+### Features
+
+* script de importação de type_country por MycoBankID (BEM-60) ([3839250](https://github.com/G2BC/BEM-api/commit/383925052306899afea4a5fc15b665ae49b144a6))
+
 ## [1.11.1](https://github.com/G2BC/BEM-api/compare/v1.11.0...v1.11.1) (2026-12-17)
 
 
