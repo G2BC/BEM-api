@@ -1,3 +1,22 @@
+# [1.11.0](https://github.com/G2BC/BEM-api/compare/v1.10.0...v1.11.0) (2026-12-17)
+
+
+### Features
+
+* plan species sync jobs by group and split BEM5 into stable batches ([bb0624d](https://github.com/G2BC/BEM-api/commit/bb0624d1971c4ce06e156d737508598ff9b235f0))
+
+# [1.10.0](https://github.com/G2BC/BEM-api/compare/v1.9.2...v1.10.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* update six Python dependencies flagged by Trivy ([18e8db1](https://github.com/G2BC/BEM-api/commit/18e8db1493daa600e2efcc3ebf5a3ba7d3e69201))
+
+
+### Features
+
+* replace dotenv Vault with Infisical and refresh production via Make ([6063541](https://github.com/G2BC/BEM-api/commit/606354190028bcddae47652afa9a3fdb90f9f0d3))
+
 ## [1.9.2](https://github.com/G2BC/BEM-api/compare/v1.9.1...v1.9.2) (2026-11-10)
 
 
