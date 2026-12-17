@@ -2,25 +2,52 @@ name: Restart Container
 
 on:
   workflow_dispatch:
+    inputs:
+      refresh:
+        description: Agrupar alterações do Infisical
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: restart-container-api
-  cancel-in-progress: false
+  id-token: write
 
 jobs:
+  debounce:
+    if: inputs.refresh && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: {}
+    concurrency:
+      group: infisical-api-debounce
+      cancel-in-progress: true
+    steps:
+      - run: sleep 30
+
   restart:
+    needs: debounce
+    if: >-
+      !cancelled() && (!inputs.refresh || needs.debounce.result == 'success')
+    concurrency:
+      group: production-api
+      queue: max
     name: Restart container on self-hosted runner
     runs-on: self-hosted
+    environment: production
 
     env:
       APP_DIR: ${{ vars.APP_DIR }}
-      DOTENV_KEY: ${{ secrets.DOTENV_KEY }}
+      APP_IMAGE: ${{ vars.APP_IMAGE }}
       SERVICE: api
+      COMPOSE_DISABLE_ENV_FILE: "1"
 
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Keep checkout cleanup away from the shared self-hosted workspace.
+          path: workflow-source
+          sparse-checkout: .github/actions
+
       - name: Validate inputs
         run: |
           if [ -z "$APP_DIR" ]; then
@@ -30,21 +57,31 @@ jobs:
 
           echo "Restarting service: $SERVICE"
 
+      - uses: ./workflow-source/.github/actions/load-production
+        with:
+          identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
+
       - name: Restart service
+        id: rollout
         working-directory: ${{ env.APP_DIR }}
         run: |
           git config --global --add safe.directory "$APP_DIR"
-          docker compose ps "$SERVICE"
-          docker compose restart "$SERVICE"
-          docker compose up -d --no-deps --wait --wait-timeout 120 "$SERVICE"
+          IMAGE_TAG="$(git describe --tags --exact-match HEAD)"
+          IMAGE_REPO="${APP_IMAGE:-ghcr.io/g2bc/bem-api}"
+          running=$(docker inspect --format '{{.Config.Image}}' bem-api)
+          if [[ "$running" != "$IMAGE_REPO:$IMAGE_TAG" ]]; then
+            echo "::error::Running image does not match APP_DIR. Check the last deploy."
+            exit 1
+          fi
+          export IMAGE_TAG
+          docker compose up -d --pull never --force-recreate --no-deps --wait --wait-timeout 120 "$SERVICE"
 
       - name: Show service status
         working-directory: ${{ env.APP_DIR }}
         run: docker compose ps "$SERVICE"
 
       - name: Show logs on failure
-        if: failure()
-        working-directory: ${{ env.APP_DIR }}
+        if: failure() && (steps.rollout.outcome == 'failure' || steps.rollout.outcome == 'success')
         run: |
-          docker compose ps "$SERVICE" || true
-          docker compose logs --tail=200 "$SERVICE" || true
+          docker ps -a --filter 'name=^/bem-api$' || true
+          docker logs --tail=200 bem-api || true
