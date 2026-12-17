@@ -41,6 +41,9 @@ jobs:
           push: false
           tags: ${{ env.CI_IMAGE }}
 
+      - name: Run regression tests
+        run: docker run --rm --network none --entrypoint python "$CI_IMAGE" -m unittest discover -s tests
+
       - name: Ensure dirs
         run: mkdir -p artifacts
 

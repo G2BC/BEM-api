@@ -165,8 +165,14 @@ class SpeciesRepository:
         species.observations_count = int(observations_count or 0)
         return species
 
+    @staticmethod
+    def _species_query(include_hidden: bool):
+        return (
+            Species.query if include_hidden else Species.query.filter(Species.is_visible.is_(True))
+        )
+
     @classmethod
-    def statistics(cls) -> dict[str, int]:
+    def statistics(cls, *, include_hidden: bool = False) -> dict[str, int]:
         is_bem = Species.bem.in_(["BEM1", "BEM2", "BEM3", "BEM4", "BEM5", "BEM6"])
         is_brazilian_type = (Species.brazilian_type == "T") | (
             Species.brazilian_type_synonym == "TS"
@@ -174,7 +180,8 @@ class SpeciesRepository:
         normalized_iucn = func.upper(func.trim(SpeciesCharacteristics.conservation_status))
 
         species_counts = (
-            Species.query.outerjoin(
+            cls._species_query(include_hidden)
+            .outerjoin(
                 SpeciesCharacteristics,
                 SpeciesCharacteristics.species_id == Species.id,
             )
@@ -188,7 +195,12 @@ class SpeciesRepository:
             .one()
         )
 
-        observations = Observation.query.with_entities(func.count(Observation.id)).scalar() or 0
+        observations = Observation.query
+        if not include_hidden:
+            observations = observations.join(Observation.species).filter(
+                Species.is_visible.is_(True)
+            )
+        observations = observations.with_entities(func.count(Observation.id)).scalar() or 0
 
         return {
             "edible_brazil_species": int(species_counts.edible_brazil_species or 0),
@@ -222,6 +234,10 @@ class SpeciesRepository:
         if is_visible is not None:
             base = base.filter(Species.is_visible.is_(is_visible))
 
+        return cls._match_species(base, species)
+
+    @staticmethod
+    def _match_species(base, species: str):
         if species.isdigit():
             id = int(species)
             base = base.filter(Species.id == id)
@@ -241,10 +257,12 @@ class SpeciesRepository:
     def country_select(
         cls,
         search: str | None = "",
+        *,
+        include_hidden: bool = False,
     ):
         search = (search or "").strip()
 
-        query = Species.query.with_entities(Species.type_country).distinct()
+        query = cls._species_query(include_hidden).with_entities(Species.type_country).distinct()
 
         if search:
             query = query.filter(
@@ -263,11 +281,14 @@ class SpeciesRepository:
     def bem_select(
         cls,
         search: str | None = "",
+        *,
+        include_hidden: bool = False,
     ):
         search = (search or "").strip()
 
         query = (
-            Species.query.with_entities(Species.bem)
+            cls._species_query(include_hidden)
+            .with_entities(Species.bem)
             .filter(Species.bem.isnot(None), func.trim(Species.bem) != "")
             .group_by(Species.bem)
         )
@@ -293,8 +314,8 @@ class SpeciesRepository:
         return distributions
 
     @classmethod
-    def distribution_occurrence_statistics(cls) -> dict[str, dict]:
-        rows = (
+    def distribution_occurrence_statistics(cls, *, include_hidden: bool = False) -> dict[str, dict]:
+        query = (
             db.session.query(
                 Distribution.slug.label("distribution"),
                 Species.bem.label("classification"),
@@ -306,7 +327,11 @@ class SpeciesRepository:
             )
             .join(Species, Species.id == SpeciesDistribution.species_id)
             .filter(Species.bem.isnot(None), func.trim(Species.bem) != "")
-            .group_by(Distribution.slug, Species.bem)
+        )
+        if not include_hidden:
+            query = query.filter(Species.is_visible.is_(True))
+        rows = (
+            query.group_by(Distribution.slug, Species.bem)
             .order_by(Distribution.slug.asc(), Species.bem.asc())
             .all()
         )
@@ -331,9 +356,11 @@ class SpeciesRepository:
         cls,
         search: str | None = "",
         exclude_species_id: int | None = None,
+        *,
+        include_hidden: bool = False,
     ):
         search = (search or "").strip()
-        query = Species.query.options(selectinload(Species.photos))
+        query = cls._species_query(include_hidden).options(selectinload(Species.photos))
 
         if search:
             query = query.filter(
@@ -399,21 +426,14 @@ class SpeciesRepository:
         ]
 
     @classmethod
-    def get_ncbi_taxon_id(cls, species_id: str | None = ""):
-        species_id = (species_id or "").strip()
-        if not species_id or not species_id.isdigit():
-            return None
-
-        species = (
-            Species.query.filter(Species.id == int(species_id))
-            .where(Species.ncbi_taxonomy_id.is_not(None))
-            .first()
+    def get_ncbi_taxon_id(cls, species: str, *, include_hidden: bool = False):
+        query = cls._species_query(include_hidden).with_entities(
+            Species.id, Species.ncbi_taxonomy_id
         )
-
-        if not species:
-            return None
-
-        return species.ncbi_taxonomy_id
+        row = cls._match_species(query, species)
+        if row is None:
+            raise AppError(pt="Espécie não encontrada.", en="Species not found.", status=404)
+        return row.ncbi_taxonomy_id
 
     @staticmethod
     def get_by_id(species_id: int) -> "Species | None":

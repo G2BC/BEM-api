@@ -1,7 +1,9 @@
+from flask import has_request_context
 from marshmallow import EXCLUDE, Schema, ValidationError, fields, validates_schema
 
 from app.utils.object_storage import normalize_object_url
 from app.utils.pagination import make_pagination_schema
+from app.utils.permissions import is_curator_or_admin_request
 from app.utils.photo_attribution import format_attribution_display
 
 from .distribution_schemas import DistributionSchema
@@ -150,6 +152,13 @@ class SpeciesSelectSchema(Schema):
     photo = fields.String(allow_none=True)
 
 
+def _similar_species_links(species):
+    links = getattr(species, "similar_species_links", None) or []
+    if has_request_context() and is_curator_or_admin_request():
+        return links
+    return [link for link in links if link.similar_species and link.similar_species.is_visible]
+
+
 class SpeciesCharacteristicsSchema(Schema):
     species_id = fields.Integer(allow_none=True)
     cultivation = fields.String(allow_none=True)
@@ -241,9 +250,8 @@ class SpeciesCharacteristicsSchema(Schema):
     @staticmethod
     def get_similar_species(obj):
         species = getattr(obj, "species", None)
-        links = getattr(species, "similar_species_links", None) or []
         items = []
-        for link in links:
+        for link in _similar_species_links(species):
             related = getattr(link, "similar_species", None)
             label = getattr(related, "scientific_name", None)
             items.append({"id": link.similar_species_id, "label": label})
@@ -390,8 +398,7 @@ class SpeciesWithPhotosSchema(Schema):
         ]
 
     def get_similar_species_ids(self, obj):
-        links = getattr(obj, "similar_species_links", None) or []
-        return sorted(link.similar_species_id for link in links)
+        return sorted(link.similar_species_id for link in _similar_species_links(obj))
 
     def get_season_start_month(self, obj):
         return self._get_characteristic_value(obj, "season_start_month")
