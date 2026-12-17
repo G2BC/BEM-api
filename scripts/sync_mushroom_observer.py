@@ -81,11 +81,15 @@ def _fetch_page(scientific_name, page):
     params.update(BRAZIL_FILTER)
 
     try:
-        r = requests.get(f"{MO_API_URL}/observations", params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+        r = requests.get(
+            f"{MO_API_URL}/observations", params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT
+        )
         if r.status_code == 403:
-            raise MushroomBlocked(f"Possível bloqueio do Mushroom Observer: HTTP 403")
+            raise MushroomBlocked("Possível bloqueio do Mushroom Observer: HTTP 403")
         if r.status_code in RETRYABLE_STATUS_CODES:
-            raise RuntimeError(f"Mushroom Observer indisponível ou limitando requests: HTTP {r.status_code}")
+            raise RuntimeError(
+                f"Mushroom Observer indisponível ou limitando requests: HTTP {r.status_code}"
+            )
         r.raise_for_status()
         return r.json()
     finally:
@@ -117,7 +121,8 @@ def _upsert(rows):
 
 def _delete_stale(species_id, seen_external_ids):
     current_ids = {
-        eid for (eid,) in db.session.query(Observation.external_id).filter_by(
+        eid
+        for (eid,) in db.session.query(Observation.external_id).filter_by(
             species_id=species_id, source="mushroom_observer"
         )
     }
@@ -127,11 +132,15 @@ def _delete_stale(species_id, seen_external_ids):
     deleted = 0
     for i in range(0, len(stale), 1000):
         chunk = stale[i : i + 1000]
-        deleted += db.session.query(Observation).filter(
-            Observation.species_id == species_id,
-            Observation.source == "mushroom_observer",
-            Observation.external_id.in_(chunk),
-        ).delete(synchronize_session=False)
+        deleted += (
+            db.session.query(Observation)
+            .filter(
+                Observation.species_id == species_id,
+                Observation.source == "mushroom_observer",
+                Observation.external_id.in_(chunk),
+            )
+            .delete(synchronize_session=False)
+        )
     db.session.commit()
     return deleted
 
@@ -139,6 +148,7 @@ def _delete_stale(species_id, seen_external_ids):
 # ---------------------------------------------------------------------------
 # SyncRunner subclass
 # ---------------------------------------------------------------------------
+
 
 class MushroomSyncRunner(SyncRunner):
     source_name = "mushroom-observer"
@@ -172,8 +182,25 @@ class MushroomSyncRunner(SyncRunner):
                 return total, 0, False
 
             data = _fetch_page(scientific_name, page)
-            if data.get("errors"):
-                raise RuntimeError(f"Erro da API MO: {data['errors']}")
+            errors = data.get("errors")
+            if errors:
+                if (
+                    page == 1
+                    and isinstance(errors, list)
+                    and all(
+                        isinstance(error, dict)
+                        and error.get("code") == "API2::ObjectNotFoundByString"
+                        and str(error.get("details")).startswith(f'Name "{scientific_name}" ')
+                        for error in errors
+                    )
+                ):
+                    # Nome desconhecido não é uma lista vazia de observações para reconciliar.
+                    _log(
+                        f"[AVISO] species={species_id}: nome não encontrado no MO"
+                        f" — {scientific_name}"
+                    )
+                    return 0, 0, True
+                raise RuntimeError(f"Erro da API MO: {errors}")
 
             results = data.get("results") or []
             if not results:
@@ -207,7 +234,10 @@ class MushroomSyncRunner(SyncRunner):
             total += _upsert(rows)
 
             total_pages = data.get("number_of_pages", 1)
-            _log(f"  [{species_id}] página {page}/{total_pages}: {len(results)} obs, {len(rows)} válidas")
+            _log(
+                f"  [{species_id}] página {page}/{total_pages}: {len(results)} obs, "
+                f"{len(rows)} válidas"
+            )
 
             if page >= total_pages:
                 break
@@ -228,7 +258,5 @@ class MushroomSyncRunner(SyncRunner):
         return total, deleted, True
 
 
-app = create_app()
-
 if __name__ == "__main__":
-    MushroomSyncRunner(app).run()
+    MushroomSyncRunner(create_app()).run()
