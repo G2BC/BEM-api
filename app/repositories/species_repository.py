@@ -211,23 +211,24 @@ class SpeciesRepository:
             "brazilian_type_species": int(species_counts.brazilian_type_species or 0),
         }
 
-    @staticmethod
-    def _dashboard_species_filter():
+    @classmethod
+    def _dashboard_species_query(cls, include_hidden: bool = False):
+        """Species of the public dashboard and map: the visibility rule of _species_query,
+        without the poisonous categories (P1, P2)."""
         normalized_bem = func.upper(func.trim(Species.bem))
-        return (
-            Species.is_visible.is_(True),
+        return cls._species_query(include_hidden).filter(
             or_(
                 Species.bem.is_(None),
                 normalized_bem.notin_(Species.POISONOUS_BEM_CATEGORIES),
-            ),
+            )
         )
 
     @classmethod
-    def dashboard_statistics(cls) -> dict:
-        species_filter = cls._dashboard_species_filter()
+    def dashboard_statistics(cls, *, include_hidden: bool = False) -> dict:
+        species = cls._dashboard_species_query(include_hidden)
 
         species_rows = (
-            db.session.query(
+            species.with_entities(
                 Species.id,
                 Species.scientific_name,
                 Species.bem,
@@ -243,25 +244,25 @@ class SpeciesRepository:
                 Taxon.authors,
             )
             .outerjoin(Taxon, Taxon.species_id == Species.id)
-            .filter(*species_filter)
             .order_by(Species.scientific_name.asc())
             .all()
         )
 
         distribution_rows = (
-            db.session.query(SpeciesDistribution.species_id, Distribution.slug)
+            species.join(SpeciesDistribution, SpeciesDistribution.species_id == Species.id)
             .join(Distribution, Distribution.id == SpeciesDistribution.distribution_id)
-            .join(Species, Species.id == SpeciesDistribution.species_id)
-            .filter(*species_filter)
+            .with_entities(SpeciesDistribution.species_id, Distribution.slug)
             .order_by(Distribution.slug.asc())
             .all()
         )
 
         habitat_rows = (
-            db.session.query(SpeciesCharacteristicsHabitat.species_id, Habitat.slug)
+            species.join(
+                SpeciesCharacteristicsHabitat,
+                SpeciesCharacteristicsHabitat.species_id == Species.id,
+            )
             .join(Habitat, Habitat.id == SpeciesCharacteristicsHabitat.habitat_id)
-            .join(Species, Species.id == SpeciesCharacteristicsHabitat.species_id)
-            .filter(*species_filter)
+            .with_entities(SpeciesCharacteristicsHabitat.species_id, Habitat.slug)
             .order_by(Habitat.slug.asc())
             .all()
         )
@@ -283,9 +284,8 @@ class SpeciesRepository:
         )
 
         observations = (
-            db.session.query(func.count(Observation.id))
-            .join(Species, Species.id == Observation.species_id)
-            .filter(*species_filter)
+            species.join(Observation, Observation.species_id == Species.id)
+            .with_entities(func.count(Observation.id))
             .scalar()
             or 0
         )
@@ -326,14 +326,14 @@ class SpeciesRepository:
         )
 
     @classmethod
-    def _occurrence_points_query(cls):
-        """Points with coordinates of visible species outside P1/P2 (same rule as the dashboard)."""
+    def _occurrence_points_query(cls, include_hidden: bool = False):
+        """Points with coordinates of the dashboard species (same rule as the dashboard)."""
         return (
-            db.session.query(*cls._occurrence_point_columns())
-            .join(Species, Species.id == Observation.species_id)
+            cls._dashboard_species_query(include_hidden)
+            .join(Observation, Observation.species_id == Species.id)
             .outerjoin(SpeciesCharacteristics, SpeciesCharacteristics.species_id == Species.id)
+            .with_entities(*cls._occurrence_point_columns())
             .filter(
-                *cls._dashboard_species_filter(),
                 Observation.latitude.isnot(None),
                 Observation.longitude.isnot(None),
             )
