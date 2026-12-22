@@ -1,12 +1,15 @@
 """Test setup shared by the test modules: a throwaway *_test database, no cache, no Sentry.
 
-app.config calls dotenv_vault.load_dotenv(), whose default is override=True: the values in
-.env REPLACE the environment. So nothing here is configured through os.environ before the
-import. app.config is imported first (loading .env), and the test settings are then forced
-on the Config class, which create_app() reads.
+app.config reads the process environment only (since the Infisical migration there is no
+load_dotenv), but the settings below are still forced on the Config class after the import,
+never through os.environ, so no environment value can point a test at another database.
+
+Without TEST_DATABASE_URL the PostgreSQL tests are skipped (CI runs the suite with no
+database); a URL whose database does not end in _test is refused, never skipped.
 """
 
 import os
+import unittest
 
 from sqlalchemy.engine import make_url
 
@@ -36,7 +39,7 @@ def test_database_url() -> str:
     """TEST_DATABASE_URL, checked before it is used for anything."""
     url = os.getenv("TEST_DATABASE_URL", "")
     if not url:
-        raise UnsafeTestDatabase("TEST_DATABASE_URL is not set")
+        raise unittest.SkipTest("TEST_DATABASE_URL is not set: PostgreSQL tests skipped")
     assert_test_database(url)
     return url
 
@@ -45,15 +48,14 @@ def configure_test_app(**overrides):
     """Create the Flask app bound to the *_test database, with no Redis and no Sentry."""
     url = test_database_url()
 
-    from app.config import Config  # loads .env (override=True) before the lines below
+    from app.config import Config
 
     Config.SQLALCHEMY_DATABASE_URI = url
     Config.REDIS_URL = ""
     Config.API_KEY = TEST_API_KEY
     for key, value in overrides.items():
         setattr(Config, key, value)
-    # create_app() reads SENTRY_DSN with os.getenv; .env has already been loaded above,
-    # so this empty value is what it sees.
+    # create_app() reads SENTRY_DSN with os.getenv.
     os.environ["SENTRY_DSN"] = ""
 
     from app import create_app
