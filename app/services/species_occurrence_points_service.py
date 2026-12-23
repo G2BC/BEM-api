@@ -1,7 +1,9 @@
+import json
 from datetime import UTC, datetime
 
 from app.exceptions import AppError
 from app.repositories.species_repository import SpeciesRepository
+from app.schemas.species_schemas import SpeciesOccurrencePointsSchema
 from app.services.cache_service import CacheService
 from flask import current_app
 
@@ -89,18 +91,23 @@ class SpeciesOccurrencePointsService:
         }
 
     @classmethod
-    def points(cls) -> tuple[dict, bool]:
-        """Return (payload, is_cached)."""
+    def body(cls) -> tuple[str, bool]:
+        """Return (JSON body, is_cached).
+
+        The serialized body itself is cached, so a cache hit sends the stored text as is
+        instead of parsing and re-serializing tens of thousands of rows on every request.
+        """
         policy = cls.policy()
         cache_key = cls._cache_key(policy)
-        cached = CacheService.get_json(cache_key)
-        if cached is not None:
+        cached = CacheService.get(cache_key)
+        if cached:
             return cached, True
 
-        payload = cls._build(policy)
+        payload = SpeciesOccurrencePointsSchema().dump(cls._build(policy))
+        body = json.dumps(payload, ensure_ascii=False)
         ttl = int(current_app.config.get("OCCURRENCE_POINTS_CACHE_TTL_SECONDS", 86400))
-        CacheService.set_json(cache_key, payload, ttl_seconds=ttl)
-        return payload, False
+        CacheService.set(cache_key, body, ttl_seconds=ttl)
+        return body, False
 
     @classmethod
     def detail(cls, observation_id: int) -> dict:

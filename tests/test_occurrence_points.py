@@ -8,6 +8,7 @@ TEST_DATABASE_URL. The tables are created and dropped by the test; nothing else 
 
 import unittest
 from datetime import date
+from unittest.mock import patch
 
 from tests.support import TEST_API_KEY, assert_test_database, configure_test_app
 
@@ -260,6 +261,42 @@ class OccurrencePointsTestCase(unittest.TestCase):
             SpeciesOccurrencePointsService._cache_key("all"),
             SpeciesOccurrencePointsService._cache_key("round"),
         )
+
+    def test_cache_hit_serves_the_stored_body_without_rebuilding(self):
+        """A HIT returns the cached text byte for byte; MISS and HIT differ only in X-Cache."""
+        self._use_policy("round")
+        store = {}
+
+        def fake_set(key, value, ttl_seconds=None):
+            store[key] = value
+            return True
+
+        with (
+            patch(
+                "app.services.species_occurrence_points_service.CacheService.get",
+                side_effect=store.get,
+            ),
+            patch(
+                "app.services.species_occurrence_points_service.CacheService.set",
+                side_effect=fake_set,
+            ),
+            patch.object(
+                SpeciesOccurrencePointsService,
+                "_build",
+                wraps=SpeciesOccurrencePointsService._build,
+            ) as build,
+        ):
+            headers = {"X-API-Key": TEST_API_KEY}
+            miss = self.client.get("/species/occurrence-points", headers=headers)
+            hit = self.client.get("/species/occurrence-points", headers=headers)
+
+        self.assertEqual(miss.headers["X-Cache"], "MISS")
+        self.assertEqual(hit.headers["X-Cache"], "HIT")
+        self.assertEqual(build.call_count, 1)
+        self.assertEqual(list(store), [SpeciesOccurrencePointsService._cache_key("round")])
+        self.assertEqual(hit.get_data(as_text=True), store[next(iter(store))])
+        self.assertEqual(hit.get_data(), miss.get_data())
+        self.assertEqual(hit.get_json()["policy"], "round")
 
 
 if __name__ == "__main__":

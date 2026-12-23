@@ -203,8 +203,7 @@ class SpeciesOccurrencePoints(MethodView):
     @specie_bp.response(200, SpeciesOccurrencePointsSchema)
     def get(self):
         """Occurrence points of visible species outside P1/P2, for the distribution map."""
-        data, is_cached = SpeciesOccurrencePointsService.points()
-        body = json.dumps(SpeciesOccurrencePointsSchema().dump(data), ensure_ascii=False)
+        body, is_cached = SpeciesOccurrencePointsService.body()
         return Response(
             body,
             status=200,
