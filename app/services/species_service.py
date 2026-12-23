@@ -7,6 +7,8 @@ from app.models.species_similarity import SpeciesSimilarity
 from app.repositories.species_change_request_repository import SpeciesChangeRequestRepository
 from app.repositories.species_repository import SpeciesRepository
 from app.services.species_change_request.validation import SpeciesChangeRequestValidation
+from app.services.species_dashboard_service import SpeciesDashboardService
+from app.services.species_occurrence_points_service import SpeciesOccurrencePointsService
 from app.utils.pagination import build_page_response, resolve_page_params
 from sqlalchemy.exc import IntegrityError
 
@@ -187,6 +189,8 @@ class SpeciesService:
                 ),
             ) from exc
 
+        SpeciesDashboardService.invalidate()
+        SpeciesOccurrencePointsService.invalidate()
         return SpeciesRepository.get(str(species.id))
 
     @classmethod
@@ -219,6 +223,8 @@ class SpeciesService:
             species.distributions = cls._fetch_distributions(distribution_ids)
 
         SpeciesRepository.save(species)
+        SpeciesDashboardService.invalidate()
+        SpeciesOccurrencePointsService.invalidate()
 
         return SpeciesRepository.get(str(species_id))
 
@@ -233,12 +239,16 @@ class SpeciesService:
 
         try:
             SpeciesRepository.delete(species)
+            SpeciesDashboardService.invalidate()
+            SpeciesOccurrencePointsService.invalidate()
             return
         except IntegrityError:
             SpeciesRepository.rollback()
 
         species = SpeciesChangeRequestRepository.get_species_by_id(species_id)
         if not species:
+            SpeciesDashboardService.invalidate()
+            SpeciesOccurrencePointsService.invalidate()
             return
 
         try:
@@ -249,6 +259,8 @@ class SpeciesService:
             SpeciesChangeRequestRepository.delete_all_by_species_id(species_id)
             SpeciesRepository.delete_similarities_by_species_id(species_id)
             SpeciesRepository.delete(species)
+            SpeciesDashboardService.invalidate()
+            SpeciesOccurrencePointsService.invalidate()
         except IntegrityError as exc:
             SpeciesRepository.rollback()
             raise AppError(

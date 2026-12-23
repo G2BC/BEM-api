@@ -9,9 +9,11 @@ from app.models.observation import Observation
 from app.models.reference import Reference  # noqa: F401 – needed for selectinload
 from app.models.species import Species
 from app.models.species_characteristics import SpeciesCharacteristics
+from app.models.species_characteristics_habitat import SpeciesCharacteristicsHabitat
 from app.models.species_distribution import SpeciesDistribution
 from app.models.species_similarity import SpeciesSimilarity
 from app.models.substrate import Substrate
+from app.models.taxon import Taxon
 from app.utils.object_storage import normalize_object_url
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import selectinload
@@ -208,6 +210,143 @@ class SpeciesRepository:
             "extinction_risk_species": int(species_counts.extinction_risk_species or 0),
             "brazilian_type_species": int(species_counts.brazilian_type_species or 0),
         }
+
+    @classmethod
+    def _dashboard_species_query(cls, include_hidden: bool = False):
+        """Species of the public dashboard and map: the visibility rule of _species_query,
+        without the poisonous categories (P1, P2)."""
+        normalized_bem = func.upper(func.trim(Species.bem))
+        return cls._species_query(include_hidden).filter(
+            or_(
+                Species.bem.is_(None),
+                normalized_bem.notin_(Species.POISONOUS_BEM_CATEGORIES),
+            )
+        )
+
+    @classmethod
+    def dashboard_statistics(cls, *, include_hidden: bool = False) -> dict:
+        species = cls._dashboard_species_query(include_hidden)
+
+        species_rows = (
+            species.with_entities(
+                Species.id,
+                Species.scientific_name,
+                Species.bem,
+                Species.brazilian_type,
+                Species.brazilian_type_synonym,
+                Species.type_country,
+                Taxon.phylum,
+                Taxon.class_name,
+                Taxon.order,
+                Taxon.family,
+                Taxon.genus,
+                Taxon.years_of_effective_publication,
+                Taxon.authors,
+            )
+            .outerjoin(Taxon, Taxon.species_id == Species.id)
+            .order_by(Species.scientific_name.asc())
+            .all()
+        )
+
+        distribution_rows = (
+            species.join(SpeciesDistribution, SpeciesDistribution.species_id == Species.id)
+            .join(Distribution, Distribution.id == SpeciesDistribution.distribution_id)
+            .with_entities(SpeciesDistribution.species_id, Distribution.slug)
+            .order_by(Distribution.slug.asc())
+            .all()
+        )
+
+        habitat_rows = (
+            species.join(
+                SpeciesCharacteristicsHabitat,
+                SpeciesCharacteristicsHabitat.species_id == Species.id,
+            )
+            .join(Habitat, Habitat.id == SpeciesCharacteristicsHabitat.habitat_id)
+            .with_entities(SpeciesCharacteristicsHabitat.species_id, Habitat.slug)
+            .order_by(Habitat.slug.asc())
+            .all()
+        )
+
+        distribution_slugs = {slug for _, slug in distribution_rows}
+        habitat_slugs = {slug for _, slug in habitat_rows}
+
+        distributions = (
+            Distribution.query.filter(Distribution.slug.in_(distribution_slugs))
+            .order_by(Distribution.slug.asc())
+            .all()
+            if distribution_slugs
+            else []
+        )
+        habitats = (
+            Habitat.query.filter(Habitat.slug.in_(habitat_slugs)).order_by(Habitat.slug.asc()).all()
+            if habitat_slugs
+            else []
+        )
+
+        observations = (
+            species.join(Observation, Observation.species_id == Species.id)
+            .with_entities(func.count(Observation.id))
+            .scalar()
+            or 0
+        )
+
+        return {
+            "species_rows": species_rows,
+            "distribution_rows": distribution_rows,
+            "habitat_rows": habitat_rows,
+            "distributions": distributions,
+            "habitats": habitats,
+            "observations": int(observations),
+        }
+
+    THREATENED_IUCN_CATEGORIES = ("CR", "EN", "VU")
+
+    @classmethod
+    def _occurrence_point_columns(cls):
+        """Observation columns plus whether the species is threatened (IUCN CR, EN or VU)."""
+        threatened = func.coalesce(
+            func.upper(func.trim(SpeciesCharacteristics.conservation_status)).in_(
+                cls.THREATENED_IUCN_CATEGORIES
+            ),
+            False,
+        ).label("threatened")
+        return (
+            Observation.id,
+            Observation.species_id,
+            Species.scientific_name,
+            Observation.latitude,
+            Observation.longitude,
+            Observation.source,
+            Observation.quality_grade,
+            Observation.location_obscured,
+            Observation.observed_on,
+            Observation.photo_url,
+            Observation.url,
+            threatened,
+        )
+
+    @classmethod
+    def _occurrence_points_query(cls, include_hidden: bool = False):
+        """Points with coordinates of the dashboard species (same rule as the dashboard)."""
+        return (
+            cls._dashboard_species_query(include_hidden)
+            .join(Observation, Observation.species_id == Species.id)
+            .outerjoin(SpeciesCharacteristics, SpeciesCharacteristics.species_id == Species.id)
+            .with_entities(*cls._occurrence_point_columns())
+            .filter(
+                Observation.latitude.isnot(None),
+                Observation.longitude.isnot(None),
+            )
+        )
+
+    @classmethod
+    def occurrence_points(cls) -> list:
+        return cls._occurrence_points_query().order_by(Observation.id.asc()).all()
+
+    @classmethod
+    def occurrence_point(cls, observation_id: int):
+        """One point, or None when it does not exist or its species is hidden or P1/P2."""
+        return cls._occurrence_points_query().filter(Observation.id == observation_id).first()
 
     @classmethod
     def get(cls, species: str | None = "", is_visible: bool | None = None):

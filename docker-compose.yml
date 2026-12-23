@@ -48,6 +48,8 @@ services:
       IUCN_API_KEY:
       SPECIESLINK_API_KEY:
       INATURALIST_API_KEY:
+      OCCURRENCE_POINTS_POLICY:
+      OCCURRENCE_POINTS_CACHE_TTL_SECONDS:
       SENTRY_DSN:
     volumes:
       - ./logs:/app/logs

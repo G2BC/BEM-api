@@ -120,6 +120,19 @@ class SyncRunner:
         if lost.is_set():
             raise RuntimeError("Lock Redis perdido durante a sincronização")
 
+    def _invalidate_public_caches(self):
+        """Clear the cached public payloads built from observations and species data.
+
+        Runs inside the app context at the end of every sync. CacheService fails silently
+        when Redis is down, so this never stops a sync.
+        """
+        from app.services.species_dashboard_service import SpeciesDashboardService
+        from app.services.species_occurrence_points_service import SpeciesOccurrencePointsService
+
+        SpeciesDashboardService.invalidate()
+        SpeciesOccurrencePointsService.invalidate()
+        self._log("Caches públicos invalidados (painel e pontos de ocorrência)")
+
     def _done_key(self, run_date):
         return f"bem:sync:{self.source_name}:done:{run_date}"
 
@@ -252,6 +265,8 @@ class SyncRunner:
                     failures += failed
                     if failed and failed == len(group):
                         break
+
+                self._invalidate_public_caches()
 
         self._log(f"Tempo total: {int(time.time() - start_time)}s")
         if failures:
