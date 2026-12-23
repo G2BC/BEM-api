@@ -1,51 +1,55 @@
 """Occurrence points of the distribution map (BEM-78): visibility and OCCURRENCE_POINTS_POLICY.
 
-Runs against a throwaway PostgreSQL database whose name ends in "_test", given in
-TEST_DATABASE_URL. The tables are created and dropped by the test; nothing else is touched.
+The cases run on in-memory SQLite, like the other test modules, so CI runs them. One class
+needs PostgreSQL (see OccurrencePointsPostgreSQLTests) and runs only against a throwaway
+database whose name ends in "_test":
 
     TEST_DATABASE_URL=postgresql://.../bem_test python -m unittest discover -s tests -v
 """
 
+import os
 import unittest
 from datetime import date
 from unittest.mock import patch
 
+from app import create_app
+from app.config import Config, _occurrence_points_policy
+from app.extensions import db
+from app.models.observation import Observation
+from app.models.species import Species
+from app.models.species_characteristics import SpeciesCharacteristics
+from app.services.species_occurrence_points_service import SpeciesOccurrencePointsService
+
 from tests.support import TEST_API_KEY, assert_test_database, configure_test_app
-
-APP = configure_test_app(OCCURRENCE_POINTS_POLICY="all")
-
-from app.extensions import db  # noqa: E402
-from app.models.observation import Observation  # noqa: E402
-from app.models.species import Species  # noqa: E402
-from app.models.species_characteristics import SpeciesCharacteristics  # noqa: E402
-from app.services.species_occurrence_points_service import (  # noqa: E402
-    SpeciesOccurrencePointsService,
-)
 
 THREATENED_LAT, THREATENED_LON = -12.345678, -38.123456
 
 
-class OccurrencePointsTestCase(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = APP
-        cls.ctx = cls.app.app_context()
-        cls.ctx.push()
-        assert_test_database(db.engine.url)  # before drop_all / create_all / any write
-        db.drop_all()
-        db.create_all()
-        cls._seed()
+def create_tables():
+    # Request tables use PostgreSQL-specific JSON defaults and are unrelated here.
+    tables = [t for t in db.metadata.sorted_tables if "request" not in t.name]
+    db.metadata.create_all(db.engine, tables=tables)
+
+
+class OccurrencePointsFixture:
+    """Seed and helpers shared by the SQLite and PostgreSQL classes.
+
+    Ids are given explicitly: SQLite only generates INTEGER primary keys, and these are
+    BIGINT (same as test_species_visibility.py).
+    """
+
+    _ids = {"species": 0, "observation": 0}
 
     @classmethod
-    def tearDownClass(cls):
-        db.session.remove()
-        assert_test_database(db.engine.url)
-        db.drop_all()
-        cls.ctx.pop()
+    def _next_id(cls, kind):
+        cls._ids[kind] += 1
+        return cls._ids[kind]
 
     @classmethod
     def _species(cls, name, bem, visible=True, status=None):
-        species = Species(scientific_name=name, bem=bem, is_visible=visible)
+        species = Species(
+            id=cls._next_id("species"), scientific_name=name, bem=bem, is_visible=visible
+        )
         db.session.add(species)
         db.session.flush()
         db.session.add(SpeciesCharacteristics(species_id=species.id, conservation_status=status))
@@ -62,6 +66,7 @@ class OccurrencePointsTestCase(unittest.TestCase):
         }
         values.update(extra)
         point = Observation(
+            id=cls._next_id("observation"),
             species_id=species.id,
             external_id=external_id,
             latitude=lat,
@@ -74,6 +79,7 @@ class OccurrencePointsTestCase(unittest.TestCase):
 
     @classmethod
     def _seed(cls):
+        cls._ids = {"species": 0, "observation": 0}
         common = cls._species("Commonus edulis", "BEM1", status="LC")
         threatened = cls._species("Rarus minimus", "BEM2", status=" en ")
         hidden = cls._species("Hiddenus secretus", "BEM3", visible=False)
@@ -120,6 +126,30 @@ class OccurrencePointsTestCase(unittest.TestCase):
         self.assertNotIn("example.org", text)
         self.assertNotIn("12.345678", text)
         self.assertNotIn("38.123456", text)
+
+
+class OccurrencePointsSQLiteTests(OccurrencePointsFixture, unittest.TestCase):
+    """Every case, on in-memory SQLite (the pattern of test_species_visibility.py)."""
+
+    @classmethod
+    def setUpClass(cls):
+        with (
+            patch.object(Config, "SQLALCHEMY_DATABASE_URI", "sqlite://"),
+            patch("app.sentry_sdk.init"),
+        ):
+            cls.app = create_app()
+        cls.app.config.update(
+            TESTING=True, API_KEY=TEST_API_KEY, REDIS_URL="", OCCURRENCE_POINTS_POLICY="all"
+        )
+        cls.ctx = cls.app.app_context()
+        cls.ctx.push()
+        create_tables()
+        cls._seed()
+
+    @classmethod
+    def tearDownClass(cls):
+        db.session.remove()
+        cls.ctx.pop()
 
     # --- visibility, whatever the policy ---------------------------------------------
 
@@ -243,10 +273,6 @@ class OccurrencePointsTestCase(unittest.TestCase):
     # --- configuration -----------------------------------------------------------------
 
     def test_unknown_policy_falls_back_to_hide_threatened(self):
-        import os
-
-        from app.config import _occurrence_points_policy
-
         previous = os.environ.get("OCCURRENCE_POINTS_POLICY")
         try:
             os.environ["OCCURRENCE_POINTS_POLICY"] = "everything"
@@ -297,6 +323,41 @@ class OccurrencePointsTestCase(unittest.TestCase):
         self.assertEqual(hit.get_data(as_text=True), store[next(iter(store))])
         self.assertEqual(hit.get_data(), miss.get_data())
         self.assertEqual(hit.get_json()["policy"], "round")
+
+
+class OccurrencePointsPostgreSQLTests(OccurrencePointsFixture, unittest.TestCase):
+    """Only what SQLite cannot show: observations.latitude/longitude are Numeric(10, 6).
+
+    PostgreSQL stores them exactly and returns Decimal, which the service converts with
+    float() and serves with all six decimals; SQLite stores a REAL and never goes through
+    that path. Skipped without TEST_DATABASE_URL; refused unless the database ends in _test.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = configure_test_app(OCCURRENCE_POINTS_POLICY="all")  # skips without the URL
+        cls.ctx = cls.app.app_context()
+        cls.ctx.push()
+        assert_test_database(db.engine.url)  # before drop_all / create_all / any write
+        db.drop_all()
+        create_tables()
+        cls._seed()
+
+    @classmethod
+    def tearDownClass(cls):
+        db.session.remove()
+        assert_test_database(db.engine.url)
+        db.drop_all()
+        cls.ctx.pop()
+
+    def test_coordinates_keep_six_decimals(self):
+        self._use_policy("all")
+        self.assertEqual(db.engine.dialect.name, "postgresql")
+        _, points, _ = self._list()
+        threatened = points[self.threatened_id]
+        self.assertEqual((threatened["lat"], threatened["lon"]), (THREATENED_LAT, THREATENED_LON))
+        detail = self._detail(self.threatened_id).get_json()
+        self.assertEqual((detail["lat"], detail["lon"]), (THREATENED_LAT, THREATENED_LON))
 
 
 if __name__ == "__main__":

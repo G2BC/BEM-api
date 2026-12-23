@@ -1,8 +1,8 @@
 """Test setup shared by the test modules: a throwaway *_test database, no cache, no Sentry.
 
-app.config reads the process environment only (since the Infisical migration there is no
-load_dotenv), but the settings below are still forced on the Config class after the import,
-never through os.environ, so no environment value can point a test at another database.
+Used only by the PostgreSQL tests; the other tests run on in-memory SQLite. app.config reads
+the process environment only (no load_dotenv since the Infisical migration); the test
+database comes from TEST_DATABASE_URL and is checked before anything touches it.
 
 Without TEST_DATABASE_URL the PostgreSQL tests are skipped (CI runs the suite with no
 database); a URL whose database does not end in _test is refused, never skipped.
@@ -10,6 +10,7 @@ database); a URL whose database does not end in _test is refused, never skipped.
 
 import os
 import unittest
+from unittest.mock import patch
 
 from sqlalchemy.engine import make_url
 
@@ -45,34 +46,23 @@ def test_database_url() -> str:
 
 
 def configure_test_app(**overrides):
-    """Create the Flask app bound to the *_test database, with no Redis and no Sentry."""
+    """Create the Flask app bound to the *_test database, with no Redis and no Sentry.
+
+    Same pattern as the SQLite tests: the database URL is patched on Config only while the
+    app is created, and the test settings go to app.config, so Config is left unchanged
+    for the other test modules.
+    """
     url = test_database_url()
 
-    from app.config import Config
-
-    Config.SQLALCHEMY_DATABASE_URI = url
-    Config.REDIS_URL = ""
-    Config.API_KEY = TEST_API_KEY
-    for key, value in overrides.items():
-        setattr(Config, key, value)
-    # create_app() reads SENTRY_DSN with os.getenv.
-    os.environ["SENTRY_DSN"] = ""
-
     from app import create_app
+    from app.config import Config
+    from app.extensions import db
 
-    app = create_app()
-    app.config.update(TESTING=True)
-
-    import sentry_sdk
-
-    # With an empty DSN the client exists but has no transport, so it cannot send anything.
-    client = sentry_sdk.get_client()
-    if client.dsn or client.transport is not None:
-        raise UnsafeTestDatabase("Sentry can send events in the test run; refusing to continue")
+    with patch.object(Config, "SQLALCHEMY_DATABASE_URI", url), patch("app.sentry_sdk.init"):
+        app = create_app()
+    app.config.update(TESTING=True, API_KEY=TEST_API_KEY, REDIS_URL="", **overrides)
 
     with app.app_context():
-        from app.extensions import db
-
         name = assert_test_database(db.engine.url)
     print(f"[tests] database: {name} | redis: off | sentry: off", flush=True)
     return app
